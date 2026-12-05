@@ -1962,7 +1962,7 @@ export function Chat({
 			requiresReveal={requiresReveal}
 			readingThinking={readingThinkingSeed.value}
 			readingThinkingRevision={readingThinkingSeed.revision}
-			onReadingThinking={(value) => { applyReadingThinking(value); if (pendingPlugin) pluginQuestionDraft(pendingPlugin).readingThinking = value; }}
+			onReadingThinking={(value) => { applyReadingThinking(value); if (pendingPlugin) pluginQuestionDraft(pendingPlugin).readingThinking = value; else if (pending) saveQuestionDraft(pending.key, { readingThinking: value }); /* LOCAL PATCH (kept-drafts) */ }}
 			phase={phases.at(-1) ?? "probe"}
 			turns={turns}
 			contextTokens={contextTokens}
@@ -3478,6 +3478,7 @@ export function DockOverlay({
 									preparing={preparing}
 									initialDraft={initialQuestionDraft}
 									onSaveDraft={onSaveQuestionDraft}
+									onDraftChange={onSaveQuestionDraft}
 									workingRef={workingRef}
 									onEscape={dictationCancel}
 									dictationClaim={!revealPending}

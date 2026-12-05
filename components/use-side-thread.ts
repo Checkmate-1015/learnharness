@@ -4,6 +4,7 @@
  * Closing detaches a view; messages are already saved, and returning can
  * subscribe to a still-running answer. No close-time commits or tutor notes. */
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { keepDraft, keptDraftKey, readKeptDraft } from "@/lib/kept-drafts";
 import { serializeCitation, sideSegmentId, type LhMessage, type TextSelector, type SideChatMessage, type SideChatThread } from "@/src/core";
 import { useServerEvent, useServerResync } from "./server-events";
 
@@ -79,11 +80,14 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 	const uncertain = useRef<{ segmentId: string; text: string; quote?: string; requestId: string } | null>(null);
 	const drafts = useRef(new Map<string, string>());
 	const [, syncExternalDraft] = useState(0);
-	const draftFor = useCallback((threadId: string) => drafts.current.get(threadId) ?? "", []);
+	// LOCAL PATCH (kept-drafts): an unsent side question survives switching
+	// chats and restarts, per thread (`lh.draft.<chatId>.side.<threadId>`).
+	const draftFor = useCallback((threadId: string) => drafts.current.get(threadId) ?? readKeptDraft<string>(keptDraftKey(chatId, "side", threadId)) ?? "", [chatId]);
 	const saveDraft = useCallback((threadId: string, text: string, notify = false) => {
 		drafts.current.set(threadId, text);
+		keepDraft(keptDraftKey(chatId, "side", threadId), text);
 		if (notify) syncExternalDraft((revision) => revision + 1);
-	}, []);
+	}, [chatId]);
 	const adopt = useCallback((thread: SideChatThread) => {
 		revision.current++;
 		setThreads((current) => current.some((entry) => entry.id === thread.id)

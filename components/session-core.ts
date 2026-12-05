@@ -43,6 +43,27 @@ import { copyImmutableData, pendingPluginQuestionOf, pluginQuestionCallsOf } fro
 import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQuestionAnswerState, type PluginQuestionSnapshot, type PluginQuestionOccurrence } from "../src/core/index.ts";
 
 import type { PluginProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
+import type { QuestionFormDraft } from "../src/core/index.ts";
+import { dropKeptDrafts, keepDraft, keptDraftKey, keptTextField, readKeptDraft } from "../lib/kept-drafts.ts";
+
+/** LOCAL PATCH (kept-drafts): a question draft as saved (the selection's Set as an array). */
+type StoredQuestionDraft = { form?: Omit<QuestionFormDraft, "selection"> & { selection: { selected: number[]; otherSelected: boolean; dontKnow: boolean } }; readingThinking?: string };
+function storeQuestionDraft(draft: QuestionDraft): StoredQuestionDraft | undefined {
+	const form = draft.form;
+	const formBlank = !form || (!form.thinking.trim() && !form.other.trim() && !form.text.trim() && !form.selection.dontKnow && !form.selection.otherSelected && form.selection.selected.size === 0);
+	const readingBlank = !draft.readingThinking?.trim();
+	if (formBlank && readingBlank) return undefined;
+	return {
+		...(!formBlank && form ? { form: { ...form, selection: { ...form.selection, selected: [...form.selection.selected] } } } : {}),
+		...(!readingBlank ? { readingThinking: draft.readingThinking } : {}),
+	};
+}
+function loadQuestionDraft(stored: StoredQuestionDraft): QuestionDraft {
+	return {
+		...(stored.form ? { form: { ...stored.form, selection: { ...stored.form.selection, selected: new Set(stored.form.selection.selected) } } } : {}),
+		...(stored.readingThinking ? { readingThinking: stored.readingThinking } : {}),
+	};
+}
 
 export interface PluginProblemAvailability { problemId: string; status: "available" | "unavailable" }
 export interface PluginProblemDraft { submission: PluginProblemSubmissionState; thinking: string }
@@ -538,14 +559,22 @@ export class SessionModel {
 
 	pluginProblemDraft(snapshot: PluginProblemSnapshot): PluginProblemDraft {
 		let draft = this.pluginProblemDrafts.get(snapshot.problemId);
-		if (!draft) { draft = { submission: { status: "empty" }, thinking: "" }; this.pluginProblemDrafts.set(snapshot.problemId, draft); }
+		if (!draft) {
+			draft = keptTextField({ submission: { status: "empty" }, thinking: "" } as PluginProblemDraft, "thinking", this.draftKey("pp", snapshot.problemId, "thinking"));
+			this.pluginProblemDrafts.set(snapshot.problemId, draft);
+		}
 		return draft;
 	}
 
 	pluginQuestionDraft(snapshot: PluginQuestionSnapshot): PluginQuestionDraft {
 		const key = pluginQuestionOccurrenceKey(snapshot.occurrence);
 		let draft = this.pluginQuestionDrafts.get(key);
-		if (!draft) { draft = { answer: { status: "empty" }, thinking: "", readingThinking: "" }; this.pluginQuestionDrafts.set(key, draft); }
+		if (!draft) {
+			draft = { answer: { status: "empty" }, thinking: "", readingThinking: "" } as PluginQuestionDraft;
+			keptTextField(draft, "thinking", this.draftKey("pq", key, "thinking"));
+			keptTextField(draft, "readingThinking", this.draftKey("pq", key, "reading"));
+			this.pluginQuestionDrafts.set(key, draft);
+		}
 		return draft;
 	}
 
@@ -1181,11 +1210,25 @@ export class SessionModel {
 
 	/** Submission snapshots outlive the dock, not the session mount. */
 	questionDraft(questionKey: string): QuestionDraft | undefined {
-		return this.questionDrafts.get(questionKey);
+		const live = this.questionDrafts.get(questionKey);
+		if (live) return live;
+		// LOCAL PATCH (kept-drafts): what was typed before a switch or a restart.
+		const stored = readKeptDraft<StoredQuestionDraft>(this.draftKey("q", questionKey));
+		if (!stored) return undefined;
+		const draft = loadQuestionDraft(stored);
+		this.questionDrafts.set(questionKey, draft);
+		return draft;
 	}
 
 	saveQuestionDraft(questionKey: string, draft: Partial<QuestionDraft>): void {
-		this.questionDrafts.set(questionKey, { ...this.questionDrafts.get(questionKey), ...draft });
+		const next = { ...this.questionDraft(questionKey), ...draft };
+		this.questionDrafts.set(questionKey, next);
+		keepDraft(this.draftKey("q", questionKey), storeQuestionDraft(next));
+	}
+
+	/** LOCAL PATCH (kept-drafts): `lh.draft.<chatId>.<parts…>` */
+	private draftKey(...parts: string[]): string {
+		return keptDraftKey(this.chatId, ...parts);
 	}
 
 	private forgetResolvedDrafts(record: readonly LhMessage[]): void {
@@ -1193,6 +1236,9 @@ export class SessionModel {
 		for (const key of this.questionDrafts.keys()) {
 			if (key !== pendingKey) this.questionDrafts.delete(key);
 		}
+		// LOCAL PATCH (kept-drafts): saved drafts of answered questions go too.
+		const keepQuestion = pendingKey === undefined ? undefined : this.draftKey("q", pendingKey);
+		dropKeptDrafts(this.draftKey("q") + ".", (k) => k === keepQuestion);
 		for (const [id, key] of this.unconfirmedAnswers) {
 			if (key !== pendingKey) this.unconfirmedAnswers.delete(id);
 		}
@@ -1213,6 +1259,7 @@ export class SessionModel {
 			this.pluginProblemAvailability = problemAvailability;
 			const problemId = activeProblemOf(record)?.pluginProblem?.problemId;
 			for (const key of this.pluginProblemDrafts.keys()) if (key !== problemId) this.pluginProblemDrafts.delete(key);
+			dropKeptDrafts(this.draftKey("pp") + ".", (k) => problemId !== undefined && k.startsWith(this.draftKey("pp", problemId) + "."));
 			if (turnError !== undefined) {
 				this.errorValue = { message: turnError };
 				this.automaticContinuationBlocked = true;
@@ -1220,6 +1267,7 @@ export class SessionModel {
 			this.forgetResolvedDrafts(record);
 			const pluginKeys = new Set(pluginQuestionCallsOf(record).map(call => pluginQuestionOccurrenceKey(call.occurrence)));
 			for (const key of this.pluginQuestionDrafts.keys()) if (!pluginKeys.has(key)) this.pluginQuestionDrafts.delete(key);
+			dropKeptDrafts(this.draftKey("pq") + ".", (k) => [...pluginKeys].some((key) => k.startsWith(this.draftKey("pq", key) + ".")));
 			this.incompleteUsageIds.clear();
 			this.tail = [];
 			this.imagePreview = null;
