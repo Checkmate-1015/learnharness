@@ -6,6 +6,7 @@ import { FilePathChip } from "./file-path-chip";
 import { CitationChip, PlanNodeChip } from "./citation-chip";
 import { actionForBinding, eventBinding, kbdEventForAction } from "@/src/core";
 import { cn } from "../lib/utils";
+import { isHeicPath, requestJpegForHeic, swapHeicPaths } from "../lib/heic-path";
 import {
 	adjacentPathRange, atomicPathRange, clampPathSelection, insertCitation, insertFilePaths, locateToken,
 	normalizePathEdit, normalizePathInputValue, pathInputStaticRange, PathInputHistory, readPathInput, readPathSelection, renderPathInput,
@@ -168,10 +169,17 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			const caret = start + source.length + (detail.source === null ? 0 : 1);
 			change({ value, selection: { anchor: Math.min(caret, value.length), focus: Math.min(caret, value.length) } });
 		}
+		// LOCAL PATCH (heic-attachments): an iPhone HEIC/HEIF photo is attached
+		// as its JPEG copy, so every model (Claude Code included) can read it.
+		function attach(paths: string[]) {
+			if (!paths.some(isHeicPath)) { stage(paths); return; }
+			void swapHeicPaths(paths, requestJpegForHeic, (file, message) => window.alert(`${message}\nAttaching the original ${file.split("/").pop()} instead.`))
+				.then((next) => { if (mounted && next.length) stage(next); });
+		}
 		function insertEvent(event: Event) {
 			if (!callbacks.current.fileInsertion) return;
 			const paths: unknown = (event as CustomEvent<unknown>).detail;
-			if (Array.isArray(paths) && paths.every((path) => typeof path === "string")) stage(paths);
+			if (Array.isArray(paths) && paths.every((path) => typeof path === "string")) attach(paths);
 		}
 		function beforeInput(event: InputEvent) {
 			if (composing.current || event.isComposing) return;
@@ -254,7 +262,7 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			// carries the file's name as text.
 			const files = Array.from(event.clipboardData?.files ?? []);
 			if (files.length && callbacks.current.fileInsertion) {
-				void pastedPaths(files).then((paths) => { if (mounted && paths.length) stage(paths); });
+				void pastedPaths(files).then((paths) => { if (mounted && paths.length) attach(paths); });
 				return;
 			}
 			const text = event.clipboardData?.getData("text/plain") ?? "";
