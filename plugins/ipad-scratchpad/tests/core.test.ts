@@ -309,3 +309,25 @@ describe("lasso selection", () => {
 		assert.deepEqual([moved.points[0]!.x, moved.points[0]!.y, moved.size], [160, 170, 2]);
 	});
 });
+
+// LOCAL PATCH (two-finger eraser)
+import { TAP_MAX_MOVE, TAP_MAX_MS, TAP_START_GAP_MS, TwoFingerTap } from "../pad/two-finger-tap.ts";
+describe("two-finger tap", () => {
+	const tap = (steps: (g: TwoFingerTap) => boolean[]) => steps(new TwoFingerTap());
+	it("a quick two-finger tap counts once, on the last finger up", () => {
+		assert.deepEqual(tap((g) => { g.down(1, 100, 100, 0); g.down(2, 160, 100, 30); return [g.up(1, 120), g.up(2, 140)]; }), [false, true]);
+	});
+	it("counts again for the next tap", () => {
+		const g = new TwoFingerTap();
+		for (const t0 of [0, 1000]) { g.down(1, 0, 0, t0); g.down(2, 50, 0, t0 + 10); g.up(2, t0 + 100); assert.equal(g.up(1, t0 + 110), true); }
+	});
+	it("a scroll, a slow press, a late second finger or three fingers is not a tap", () => {
+		assert.deepEqual(tap((g) => { g.down(1, 0, 0, 0); g.down(2, 50, 0, 10); g.move(1, 0, TAP_MAX_MOVE + 5); return [g.up(1, 100), g.up(2, 110)]; }), [false, false], "moved");
+		assert.deepEqual(tap((g) => { g.down(1, 0, 0, 0); g.down(2, 50, 0, 10); return [g.up(1, TAP_MAX_MS + 10), g.up(2, TAP_MAX_MS + 20)]; }), [false, false], "slow");
+		assert.deepEqual(tap((g) => { g.down(1, 0, 0, 0); g.down(2, 50, 0, TAP_START_GAP_MS + 10); return [g.up(1, 200), g.up(2, 210)]; }), [false, false], "late second finger");
+		assert.deepEqual(tap((g) => { g.down(1, 0, 0, 0); g.down(2, 50, 0, 10); g.down(3, 90, 0, 20); return [g.up(1, 100), g.up(2, 110), g.up(3, 120)]; }), [false, false, false], "three fingers");
+		assert.deepEqual(tap((g) => { g.down(1, 0, 0, 0); return [g.up(1, 80)]; }), [false], "one finger");
+		assert.deepEqual(tap((g) => { g.down(1, 0, 0, 0); g.down(2, 50, 0, 10); g.cancel(1); return [g.up(2, 100)]; }), [false], "browser took it as a scroll");
+		assert.deepEqual(tap((g) => { g.down(1, 0, 0, 0); g.up(1, 40); g.down(2, 50, 0, 60); return [g.up(2, 100)]; }), [false], "one finger after another");
+	});
+});

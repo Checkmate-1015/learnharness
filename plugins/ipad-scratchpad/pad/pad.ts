@@ -5,6 +5,7 @@ import {
 } from "./ink.ts";
 import { markdownToHtml } from "./markdown.ts";
 import { scribbleTargets } from "./scribble.ts";
+import { TwoFingerTap } from "./two-finger-tap.ts";
 import {
 	IDENTITY, OPPOSITE, closeLoop, isIdentity, lassoSelect, mapBox, moveTransform, outlineHandles, resizeTransform, strokesBox,
 	transformPoints, transformStroke,
@@ -187,6 +188,15 @@ applyTheme();
 lightQuery.addEventListener("change", () => { applyTheme(); renderTools(); renderPanel(); repaintAll(); });
 
 const currentSize = () => settings.presets[settings.preset];
+// LOCAL PATCH (two-finger eraser): stands in for the Pencil's double-tap,
+// which a web page never receives.
+const twoFingers = new TwoFingerTap();
+function toggleEraser(): void {
+	tool = tool === "eraser" ? "pen" : "eraser";
+	panel.hidden = true;
+	renderTools();
+	toast(tool === "eraser" ? "Eraser" : "Pen");
+}
 function renderTools(): void {
 	penBtn.classList.toggle("is-active", tool === "pen");
 	eraserBtn.classList.toggle("is-active", tool === "eraser");
@@ -612,6 +622,11 @@ function attachInput(view: View): void {
 		if (tap?.id === e.pointerId) tap = undefined;
 	});
 	canvas.addEventListener("pointercancel", (e) => { if (tap?.id === e.pointerId) tap = undefined; });
+	// LOCAL PATCH (two-finger eraser): a quick two-finger tap switches pen ↔ eraser.
+	canvas.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch") twoFingers.down(e.pointerId, e.clientX, e.clientY, e.timeStamp); });
+	canvas.addEventListener("pointermove", (e) => { if (e.pointerType === "touch") twoFingers.move(e.pointerId, e.clientX, e.clientY); });
+	canvas.addEventListener("pointerup", (e) => { if (e.pointerType === "touch" && twoFingers.up(e.pointerId, e.timeStamp)) toggleEraser(); });
+	canvas.addEventListener("pointercancel", (e) => { if (e.pointerType === "touch") twoFingers.cancel(e.pointerId); });
 	const toPage = (e: PointerEvent): InkPoint => {
 		const rect = canvas.getBoundingClientRect();
 		const p = e.pointerType === "pen" ? Math.max(0.05, e.pressure || 0) : 0.5;
