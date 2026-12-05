@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "ipad-scratchpad",
+  "name": "iPad Scratchpad",
+  "version": "0.6.3",
+  "minAppVersion": "0.6.1",
+  "description": "Pair an iPad, write your working with Apple Pencil, and attach the pages to your answers.",
+  "main": "main.js",
+  "backend": "backend.cjs",
+  "styles": "styles.css"
+}

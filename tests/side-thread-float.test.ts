@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { clampDragged, fitSideThreadFrame, fitResizableSideThreadFrame, placeSideThread, resizeSideThread, SIDE_THREAD_MIN_HEIGHT, SIDE_THREAD_WIDTH, type SideThreadResizeEdge } from "../components/side-thread-float.ts";
+import { clampDragged, fitSideThreadFrame, fitResizableSideThreadFrame, placeSideThread, resizeSideThread, SIDE_THREAD_MIN_HEIGHT, SIDE_THREAD_WIDTH, SIDE_PANEL_WIDTH, SIDE_PANEL_MIN_WIDTH, SIDE_PANEL_WIDTH_KEY, clampSidePanelWidth, readSidePanelWidth, writeSidePanelWidth, type SideThreadResizeEdge } from "../components/side-thread-float.ts";
 
 const viewport = { width: 1400, height: 900 };
 
@@ -98,5 +98,35 @@ describe("eight-edge/corner resizing", () => {
 		const wide = resizeSideThread(frame, "w", { x: -250, y: 0 }, viewport);
 		assert.equal(wide.width, 850);
 		assert.equal(fitResizableSideThreadFrame({ ...wide, x: 700 }, viewport).width, 850);
+	});
+});
+
+describe("pinned side question column width", () => {
+	it("keeps the width between 280px and half the window", () => {
+		assert.equal(SIDE_PANEL_WIDTH, 352);
+		assert.equal(clampSidePanelWidth(100, 1400), SIDE_PANEL_MIN_WIDTH);
+		assert.equal(clampSidePanelWidth(280, 1400), 280);
+		assert.equal(clampSidePanelWidth(500, 1400), 500);
+		assert.equal(clampSidePanelWidth(900, 1400), 700);
+	});
+	it("lets half the window win over the minimum in a small window", () => {
+		assert.equal(clampSidePanelWidth(352, 500), 250);
+		assert.equal(clampSidePanelWidth(100, 500), 250);
+	});
+	it("reads a saved width and falls back to the default for anything else", () => {
+		const store = (value: string | null) => ({ getItem: () => value });
+		assert.equal(readSidePanelWidth(store("480")), 480);
+		assert.equal(readSidePanelWidth(store("480.6")), 481);
+		for (const bad of [null, "", "wide", "-5", "0", "NaN", "Infinity"]) assert.equal(readSidePanelWidth(store(bad)), SIDE_PANEL_WIDTH, String(bad));
+		assert.equal(readSidePanelWidth({ getItem: () => { throw new Error("denied"); } }), SIDE_PANEL_WIDTH);
+		assert.equal(readSidePanelWidth(undefined), SIDE_PANEL_WIDTH);
+	});
+	it("saves a width, and forgets it when asked", () => {
+		const calls: string[] = [];
+		const store = { setItem: (key: string, value: string) => { calls.push(`${key}=${value}`); }, removeItem: (key: string) => { calls.push(`-${key}`); } };
+		writeSidePanelWidth(store, 480.4);
+		writeSidePanelWidth(store, null);
+		assert.deepEqual(calls, [`${SIDE_PANEL_WIDTH_KEY}=480`, `-${SIDE_PANEL_WIDTH_KEY}`]);
+		assert.doesNotThrow(() => writeSidePanelWidth({ setItem: () => { throw new Error("full"); }, removeItem: () => {} }, 400));
 	});
 });

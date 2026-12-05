@@ -1,7 +1,7 @@
 "use client";
 
 import { ThreadProposalCard, changeOrchestration, useOrchestration } from "@/components/folder-orchestration";
-import { PracticeFilesCard, PracticeMapCard } from "@/components/exam-practice-cards";
+import { PracticeFilesCard, PracticeMapCard, PracticeTaskPanel } from "@/components/exam-practice-cards";
 import { createContext, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { flushSync } from "react-dom";
@@ -2260,7 +2260,7 @@ export function Chat({
 							{drillProgress && (drillTarget || drillProgress.done > 0) && (
 								<span data-testid="drill-progress" className="ml-1 flex items-center gap-1.5 normal-case tabular-nums">
 									{drillTarget ? `${drillProgress.done}/${drillTarget} done` : `${drillProgress.done} done`}
-									{drillTarget ? <span className="relative h-1 w-14 overflow-hidden rounded-full bg-muted"><span className="absolute inset-y-0 left-0 rounded-full bg-amber-400" style={{ width: `${Math.min(100, (drillProgress.done / drillTarget) * 100)}%` }} /></span> : null}
+									{drillTarget ? <span className="relative h-1 w-14 overflow-hidden rounded-full bg-muted"><span className="absolute inset-y-0 left-0 rounded-full bg-warning" style={{ width: `${Math.min(100, (drillProgress.done / drillTarget) * 100)}%` }} /></span> : null}
 								</span>
 							)}
 						</span>
@@ -2629,6 +2629,8 @@ export function Chat({
 				<AbortTurnDialog mode={abortAsk} onClose={closeAbortAsk} onConfirm={confirmAbort} busy={busy} />
 				</div>
 			</div>
+			{/* LOCAL PATCH (practice-orchestrator): the exam-practice task list. */}
+			<PracticeTaskPanel chatId={chatId} />
 		</div>
 		)}
 		</CitationActionsContext.Provider>

@@ -366,6 +366,10 @@ export interface ChatSummary {
     phase: Phase3;
     pendingQuestion: boolean;
     pendingProblem: boolean;
+    practiceProgress?: {
+        posed: number;
+        done: number;
+    };
     settings?: ChatSettings;
 }
 ```
@@ -383,6 +387,9 @@ export interface ChatSummary {
 - [phase](#chatsummary-phase)
 - [pendingQuestion](#chatsummary-pendingquestion)
 - [pendingProblem](#chatsummary-pendingproblem)
+- [practiceProgress](#chatsummary-practiceprogress)
+- [practiceProgress.posed](#chatsummary-practiceprogressposed)
+- [practiceProgress.done](#chatsummary-practiceprogressdone)
 - [settings](#chatsummary-settings)
 
 ### ChatSummary id
@@ -446,6 +453,29 @@ A practice problem is posed but not concluded. False on teaching sessions.
 
 ```ts
 pendingProblem: boolean;
+```
+
+### ChatSummary practiceProgress
+
+LOCAL PATCH (practice-orchestrator): practice sessions only: problems posed / concluded.
+
+```ts
+practiceProgress?: {
+    posed: number;
+    done: number;
+};
+```
+
+### ChatSummary practiceProgress.posed
+
+```ts
+posed: number;
+```
+
+### ChatSummary practiceProgress.done
+
+```ts
+done: number;
 ```
 
 ### ChatSummary settings

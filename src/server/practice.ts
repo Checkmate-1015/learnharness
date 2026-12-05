@@ -227,13 +227,15 @@ export function messageCourseOrchestratorFromChat(chatId: string, input: { messa
 
 // ─── exam profile, weakness map, plan ────────────────────────────────────────
 
-export function saveExamProfileFromChat(chatId: string, input: { name?: string; date?: string; daily_minutes?: number; notes?: string; self_ratings?: { topic: string; rating: string }[] }): string {
+export function saveExamProfileFromChat(chatId: string, input: { name?: string; date?: string; time?: string; daily_minutes?: number; notes?: string; self_ratings?: { topic: string; rating: string }[] }): string {
 	const scope = requireScope(chatId);
 	if (input.date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(input.date)) throw new Error("date must be YYYY-MM-DD.");
+	if (input.time !== undefined && !/^\d{1,2}:\d{2}$/.test(input.time)) throw new Error("time must be HH:MM.");
 	return practiceStore.update(scope.folderId, (state) => {
 		const exam = { ...state.exam };
 		if (input.name !== undefined) exam.name = input.name.trim();
 		if (input.date !== undefined) exam.date = input.date;
+		if (input.time !== undefined) exam.time = input.time.padStart(5, "0");
 		if (input.daily_minutes !== undefined) exam.dailyMinutes = Math.max(0, Math.round(input.daily_minutes));
 		if (input.notes !== undefined) exam.notes = input.notes.trim();
 		if (input.self_ratings !== undefined) {

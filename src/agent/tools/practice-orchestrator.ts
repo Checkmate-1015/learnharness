@@ -59,6 +59,7 @@ const noteSchema = Type.Object({ message: Type.String({ description: "Self-conta
 const examSchema = Type.Object({
 	name: Type.Optional(Type.String({ description: "e.g. \"MATH 2024 Final\"." })),
 	date: Type.Optional(Type.String({ description: "Exam date, YYYY-MM-DD." })),
+	time: Type.Optional(Type.String({ description: "Exam start time, HH:MM (24h, local). Drives the countdown in the learner's task panel." })),
 	daily_minutes: Type.Optional(Type.Number({ description: "Practice minutes per day." })),
 	notes: Type.Optional(Type.String({ description: "Days off, constraints, what the exam covers, format (e.g. 3 hours, 6 questions)." })),
 	self_ratings: Type.Optional(Type.Array(Type.Object({ topic: Type.String(), rating: lit(RATINGS) }), { description: "The learner's own ratings, replaces the list." })),
@@ -80,7 +81,7 @@ const mapSchema = Type.Object({
 const itemSchema = Type.Object({
 	id: Type.Optional(Type.String({ description: "Existing item id to keep (status/session links carry over)." })),
 	kind: Type.Optional(lit(PLAN_KINDS)),
-	title: Type.Optional(Type.String()),
+	title: Type.Optional(Type.String({ description: "Keywords first, then details: \"Paper 1 corrections: redo Q3, Q6 cold\". The task panel shows the part before \":\" or \" — \" as the name (2–4 words) and the rest as small grey text." })),
 	topic_ids: Type.Optional(Type.Array(Type.String())),
 	minutes: Type.Optional(Type.Number()),
 	status: Type.Optional(lit(PLAN_STATUSES)),

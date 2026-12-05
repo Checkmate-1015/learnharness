@@ -181,7 +181,25 @@ th { font-size: 8.5pt; color: #555; }
 		// Fit inside 210 × 297 mm.
 		const w = Math.min(210, 297 * aspect), h = w / aspect;
 		const vw = 1000, vh = 1000 / aspect;
-		const marks = annotations.filter((a) => a.page === i + 1).map((a) => {
+		const marks = annotationSvg(annotations.filter((a) => a.page === i + 1), vw, vh);
+		return `<div class="page"><div class="frame" style="width:${w.toFixed(2)}mm;height:${h.toFixed(2)}mm"><img src="${p.dataUrl}"><svg viewBox="0 0 ${vw} ${vh.toFixed(1)}" preserveAspectRatio="none">${marks}</svg></div></div>`;
+	}).join("\n");
+	return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(paper.title)} — marked</title><style>${css}</style></head><body>
+<div class="summary">
+	<div class="small muted">${esc(course)} · marked attempt</div>
+	<h1>${esc(paper.title)}</h1>
+	<div class="score">${total} / ${max}</div>
+	<div>${mdToHtml(attempt.summary)}</div>
+	<table><tr><th>Q</th><th>Marks</th><th>Time</th><th>Mistakes</th><th>Feedback</th></tr>${rows}</table>
+</div>
+${pagesHtml}
+</body></html>`;
+}
+
+/** The red marks for one page, in a viewBox of vw × vh. */
+export function annotationSvg(annotations: Annotation[], vw: number, vh: number): string {
+	void vh;
+	return annotations.map((a) => {
 			const x = (a.x / 100) * vw, y = (a.y / 100) * vh, s = ((a.size ?? 8) / 100) * vw;
 			const red = `stroke="#d40000" fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"`;
 			const label = a.text ? `<text x="${x + 26}" y="${y + 10}" font-size="26" fill="#d40000" font-family="Bradley Hand, Comic Sans MS, cursive">${esc(a.text)}</text>` : "";
@@ -202,17 +220,5 @@ th { font-size: 8.5pt; color: #555; }
 					return `<rect x="${bx}" y="${y}" width="${bw}" height="${bh}" rx="8" fill="#fff4f4" fill-opacity="0.92" stroke="#d40000" stroke-width="2"/>${lines.map((l, k) => `<text x="${bx + 10}" y="${y + 30 + k * 28}" font-size="23" fill="#c00000" font-family="Bradley Hand, Comic Sans MS, cursive">${esc(l)}</text>`).join("")}`;
 				}
 			}
-		}).join("");
-		return `<div class="page"><div class="frame" style="width:${w.toFixed(2)}mm;height:${h.toFixed(2)}mm"><img src="${p.dataUrl}"><svg viewBox="0 0 ${vw} ${vh.toFixed(1)}" preserveAspectRatio="none">${marks}</svg></div></div>`;
-	}).join("\n");
-	return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(paper.title)} — marked</title><style>${css}</style></head><body>
-<div class="summary">
-	<div class="small muted">${esc(course)} · marked attempt</div>
-	<h1>${esc(paper.title)}</h1>
-	<div class="score">${total} / ${max}</div>
-	<div>${mdToHtml(attempt.summary)}</div>
-	<table><tr><th>Q</th><th>Marks</th><th>Time</th><th>Mistakes</th><th>Feedback</th></tr>${rows}</table>
-</div>
-${pagesHtml}
-</body></html>`;
+	}).join("");
 }

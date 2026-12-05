@@ -9,7 +9,7 @@ import { MessageResponse } from "./ai-elements/message";
 import { BrailleSpinner } from "./braille-spinner";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
-import { fitResizableSideThreadFrame, placeSideThread, resizeSideThread, type SideThreadFrame, type SideThreadResizeEdge, type SideThreadPlacement, type SideThreadViewport } from "./side-thread-float";
+import { clampSidePanelWidth, fitResizableSideThreadFrame, placeSideThread, readSidePanelWidth, resizeSideThread, SIDE_PANEL_WIDTH, writeSidePanelWidth, type SideThreadFrame, type SideThreadResizeEdge, type SideThreadPlacement, type SideThreadViewport } from "./side-thread-float";
 import type { SelectionAction } from "./selection-toolbar";
 import type { SideThreadAnchor, SideThreadOpenArgs, SideThreadState } from "./use-side-thread";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -284,6 +284,37 @@ export function SideThreadPopover({ state, chatId, composer, ...handlers }: { st
 			onPointerDown={(event) => startResize(event, edge)} />)}
 	</div>;
 }
+/** The pinned column. Its left border drags the width between 280px and
+ * half the window; the width is saved per device and a double-click on the
+ * border returns to the default. A window too small for the saved width
+ * shows the column at half the window without changing what is saved. */
 export function SideThreadPanel({ children }: { children: ReactNode }) {
-	return <aside aria-label="Side question" data-testid="side-thread-panel" className="flex w-[22rem] shrink-0 flex-col border-l border-border bg-background p-3">{children}</aside>;
+	const [preferred, setPreferred] = useState(SIDE_PANEL_WIDTH);
+	const [viewportWidth, setViewportWidth] = useState<number | null>(null);
+	useLayoutEffect(() => {
+		setPreferred(readSidePanelWidth(window.localStorage));
+		const measure = () => setViewportWidth(window.innerWidth);
+		measure();
+		window.addEventListener("resize", measure);
+		return () => window.removeEventListener("resize", measure);
+	}, []);
+	const width = viewportWidth === null ? preferred : clampSidePanelWidth(preferred, viewportWidth);
+	const startResize = (event: React.PointerEvent<HTMLElement>) => {
+		if (event.button !== 0) return;
+		event.preventDefault();
+		const handle = event.currentTarget; handle.setPointerCapture(event.pointerId);
+		const origin = event.clientX; let latest = width;
+		const onMove = (move: PointerEvent) => { latest = clampSidePanelWidth(width + origin - move.clientX, window.innerWidth); setPreferred(latest); };
+		const end = () => {
+			handle.removeEventListener("pointermove", onMove); handle.removeEventListener("pointerup", end); handle.removeEventListener("pointercancel", end);
+			if (latest !== width) writeSidePanelWidth(window.localStorage, latest);
+		};
+		handle.addEventListener("pointermove", onMove); handle.addEventListener("pointerup", end); handle.addEventListener("pointercancel", end);
+	};
+	const reset = () => { setPreferred(SIDE_PANEL_WIDTH); writeSidePanelWidth(window.localStorage, null); };
+	return <aside aria-label="Side question" data-testid="side-thread-panel" style={{ width }} className="relative flex shrink-0 flex-col border-l border-border bg-background p-3">
+		{children}
+		<div aria-hidden="true" data-testid="side-thread-panel-resize" className="lh-no-drag absolute inset-y-0 -left-1 w-2 cursor-ew-resize touch-none"
+			onPointerDown={startResize} onDoubleClick={reset} />
+	</aside>;
 }

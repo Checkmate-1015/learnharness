@@ -12,8 +12,8 @@ import {
 	guessSourceKind, localDay, MISTAKE_TYPES, QUESTION_ORIGINS, READABLE_EXTENSIONS, shortId, slug, SOURCE_KINDS,
 	type Attempt, type AttemptResult, type BankQuestion, type MistakeType, type Paper, type PaperQuestion, type QuestionOrigin, type SourceFile, type SourceKind,
 } from "../core/practice.ts";
-import { compileTex, findPdflatex, ipadTex, keyTex, paperTex } from "./practice-latex.ts";
-import { keyHtml, markedHtml, paperHtml, type Annotation, type ScanPage } from "./practice-render.ts";
+import { compileTex, findPdflatex, ipadTex, keyTex, markedTex, paperTex } from "./practice-latex.ts";
+import { annotationSvg, keyHtml, markedHtml, paperHtml, type Annotation, type ScanPage } from "./practice-render.ts";
 import { getHeadless, htmlToPdf } from "../agent/subagents/headless.ts";
 import { checkImageDimensions } from "../agent/tools/learner-image-dimensions.ts";
 
@@ -277,6 +277,46 @@ async function withGrid(bytes: Buffer, mime: string, extra?: (W: number, H: numb
 	return Buffer.from(new Resvg(svg, { fitTo: { mode: "width", value: W }, font: { loadSystemFonts: true } }).render().asPng());
 }
 
+/** A page of working with the red marks burnt in, as a PNG for LaTeX.
+ *  `keep` (0–1) crops the blank bottom of the page away. */
+async function burnMarks(bytes: Buffer, mime: string, annotations: Annotation[], keep = 1): Promise<Buffer> {
+	const { width, height } = checkImageDimensions(bytes, mime);
+	const vw = 1000, vh = (height / width) * vw, ch = Math.max(1, vh * Math.min(1, Math.max(0.2, keep)));
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 ${vw} ${ch.toFixed(1)}" width="${vw}" height="${Math.round(ch)}"><rect width="${vw}" height="${ch.toFixed(1)}" fill="#ffffff"/><image width="${vw}" height="${vh.toFixed(1)}" href="data:${mime};base64,${bytes.toString("base64")}"/>${annotationSvg(annotations, vw, vh)}</svg>`;
+	const { Resvg } = await import("@resvg/resvg-js");
+	return Buffer.from(new Resvg(svg, { fitTo: { mode: "width", value: 1600 }, font: { loadSystemFonts: true } }).render().asPng());
+}
+
+/** How much of an iPad page (from the top, 0–1) holds ink or marks. */
+export function usedHeight(entry: ReturnType<typeof ipadPages>[number], annotations: Annotation[]): number {
+	const { page, question } = entry;
+	let bottom = 0;
+	for (const s of question.strokes) if (s.page === page.pageId) bottom = Math.max(bottom, (s.y1 * page.scale) / page.height);
+	for (const a of annotations) bottom = Math.max(bottom, a.y / 100 + (a.kind === "note" ? 0.12 : 0.04));
+	return Math.min(1, bottom + 0.05);
+}
+
+/** The marked paper: LaTeX (question on top, the marked working under it)
+ *  when it is installed, else the HTML version. */
+export async function markedPdf(paper: Paper, course: string, attempt: Attempt, pages: { bytes: Buffer; mime: string; n?: number; keep?: number }[], annotations: Annotation[]): Promise<Buffer> {
+	if (findPdflatex()) try {
+		const files: Record<string, Buffer> = {};
+		const work = new Map<number, string[]>();
+		const scans: string[] = [];
+		for (let i = 0; i < pages.length; i++) {
+			const p = pages[i]!, name = `work-${i + 1}.png`;
+			files[name] = await burnMarks(p.bytes, p.mime, annotations.filter((a) => a.page === i + 1), p.keep);
+			if (p.n === undefined) scans.push(name);
+			else work.set(p.n, [...(work.get(p.n) ?? []), name]);
+		}
+		return await compileTex(markedTex(paper, course, attempt, [...work].map(([n, images]) => ({ n, images })), scans), files);
+	} catch (e) {
+		console.warn("[practice] LaTeX marked paper failed, using HTML:", e instanceof Error ? e.message.slice(0, 300) : e);
+	}
+	const scanPages: ScanPage[] = pages.map((p) => { const d = checkImageDimensions(p.bytes, p.mime); return { dataUrl: `data:${p.mime};base64,${p.bytes.toString("base64")}`, width: d.width, height: d.height }; });
+	return htmlToPdf(markedHtml(paper, course, attempt, scanPages, annotations));
+}
+
 export async function viewScanFromChat(chatId: string, input: { path?: string; paper_id?: string; pages?: number[] }): Promise<{ text: string; images: { data: string; mimeType: string }[] }> {
 	const scope = requireScope(chatId);
 	if (input.paper_id) {
@@ -334,30 +374,30 @@ export async function recordAttemptFromChat(chatId: string, input: AttemptInput)
 	const attempt: Attempt = { id: shortId("att"), paperId: paper.id, mode: input.mode ?? paper.mode, submittedAt: now(), ...(input.scan?.length ? { scan: input.scan.map((s) => path.resolve(expand(s))) } : {}), results, summary: clip(input.summary, 3000), ...(handIn ? { scan: [handIn.dir], process: clip(processSummary(paper, handIn.timeline), 6000) } : {}) };
 	let details: PracticeFilesDetails | undefined;
 	if (handIn) {
-		const pages: ScanPage[] = ipadPages(handIn).map((e) => ({ dataUrl: `data:image/png;base64,${fs.readFileSync(e.file).toString("base64")}`, width: e.page.width, height: e.page.height }));
-		const annotations: Annotation[] = (input.annotations ?? []).filter((a) => a.page >= 1 && a.page <= pages.length);
+		const entries = ipadPages(handIn);
+		const annotations: Annotation[] = (input.annotations ?? []).filter((a) => a.page >= 1 && a.page <= entries.length).map(({ file: _f, ...a }) => a);
+		attempt.annotations = annotations;
+		const pages = entries.map((e, i) => ({ bytes: fs.readFileSync(e.file), mime: "image/png", n: e.n, keep: usedHeight(e, annotations.filter((a) => a.page === i + 1)) }));
 		const dir = paperDir(scope.folderId, paper.id);
 		const name = `marked-${attempt.id}.pdf`;
-		fs.writeFileSync(path.join(dir, name), await htmlToPdf(markedHtml(paper, scope.courseName, attempt, pages, annotations)));
+		fs.writeFileSync(path.join(dir, name), await markedPdf(paper, scope.courseName, attempt, pages, annotations));
 		attempt.markedFile = name;
 		details = { practiceFiles: { folder: scope.folderId, paper: paper.id, title: `${paper.title} — marked`, mode: "ipad", files: [{ name, label: "Open marked paper" }, { name: "answer-key.pdf", label: "Answer key" }] } };
 	}
 	if (input.scan?.length) {
-		const pages: ScanPage[] = [];
+		const pages: { bytes: Buffer; mime: string }[] = [];
 		const annotations: Annotation[] = [];
 		for (let f = 0; f < input.scan.length; f++) {
 			const rendered = await scanPages(input.scan[f]!, undefined, 130);
 			const offset = pages.length;
-			for (const p of rendered) {
-				const dims = checkImageDimensions(p.bytes, p.mime);
-				pages.push({ dataUrl: `data:${p.mime};base64,${p.bytes.toString("base64")}`, width: dims.width, height: dims.height });
-			}
-			for (const a of input.annotations ?? []) if ((a.file ?? 1) === f + 1) annotations.push({ ...a, page: offset + a.page });
+			for (const p of rendered) pages.push({ bytes: p.bytes, mime: p.mime });
+			for (const { file, ...a } of input.annotations ?? []) if ((file ?? 1) === f + 1) annotations.push({ ...a, page: offset + a.page });
 		}
+		attempt.annotations = annotations;
 		const dir = paperDir(scope.folderId, paper.id);
 		fs.mkdirSync(dir, { recursive: true });
 		const name = `marked-${attempt.id}.pdf`;
-		fs.writeFileSync(path.join(dir, name), await htmlToPdf(markedHtml(paper, scope.courseName, attempt, pages, annotations)));
+		fs.writeFileSync(path.join(dir, name), await markedPdf(paper, scope.courseName, attempt, pages, annotations));
 		attempt.markedFile = name;
 		details = { practiceFiles: { folder: scope.folderId, paper: paper.id, title: `${paper.title} — marked`, mode: "print", files: [{ name, label: "Open marked paper" }, { name: "answer-key.pdf", label: "Answer key" }] } };
 	}

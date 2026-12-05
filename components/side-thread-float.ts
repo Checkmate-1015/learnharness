@@ -113,3 +113,31 @@ export function resizeSideThread(frame: SideThreadFrame, edge: SideThreadResizeE
 	if (edge.includes("s")) bottom = Math.min(viewport.height - EDGE, Math.max(top + minHeight, bottom + travel.y));
 	return fitResizableSideThreadFrame({ x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) }, viewport);
 }
+
+/** 22rem, the pinned side question column's width until the learner drags it. */
+export const SIDE_PANEL_WIDTH = 352;
+export const SIDE_PANEL_MIN_WIDTH = 280;
+/** The learner's dragged width, per device, shared by every window. */
+export const SIDE_PANEL_WIDTH_KEY = "lh:side-panel-width";
+
+/** 280px up to half the window; half the window wins when it is the smaller. */
+export function clampSidePanelWidth(width: number, viewportWidth: number): number {
+	return Math.round(Math.min(Math.max(SIDE_PANEL_MIN_WIDTH, width), Math.max(0, viewportWidth / 2)));
+}
+
+export function readSidePanelWidth(storage: Pick<Storage, "getItem"> | undefined): number {
+	try {
+		const raw = storage?.getItem(SIDE_PANEL_WIDTH_KEY);
+		const width = raw ? Number(raw) : Number.NaN;
+		if (Number.isFinite(width) && width > 0) return Math.round(width);
+	} catch { /* storage unavailable */ }
+	return SIDE_PANEL_WIDTH;
+}
+
+/** `null` forgets the saved width, so the column opens at its default again. */
+export function writeSidePanelWidth(storage: Pick<Storage, "setItem" | "removeItem"> | undefined, width: number | null): void {
+	try {
+		if (width === null) storage?.removeItem(SIDE_PANEL_WIDTH_KEY);
+		else storage?.setItem(SIDE_PANEL_WIDTH_KEY, String(Math.round(width)));
+	} catch { /* storage full or denied */ }
+}
