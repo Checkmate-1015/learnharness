@@ -24,6 +24,8 @@ export interface ExamProfile {
 	name?: string;
 	/** YYYY-MM-DD. */
 	date?: string;
+	/** Start time, HH:MM (local). */
+	time?: string;
 	/** Practice minutes per day the learner can give. */
 	dailyMinutes?: number;
 	/** Days off or other constraints, in the learner's words. */
@@ -166,6 +168,9 @@ export interface Attempt {
 	summary: string;
 	/** iPad mode: per-question stroke timeline summary. */
 	process?: string;
+	/** The marks drawn on the working (page = page of the hand-in or scans,
+	 *  x/y in percent), kept so the marked paper can be rebuilt. */
+	annotations?: { page: number; x: number; y: number; kind: "tick" | "cross" | "circle" | "underline" | "note" | "score"; text?: string; size?: number }[];
 }
 
 export interface PracticeState {
@@ -177,6 +182,16 @@ export interface PracticeState {
 	bank: BankQuestion[];
 	papers: Paper[];
 	attempts: Attempt[];
+}
+
+/** When the exam starts (local time): the profile's date and time, else a
+ *  "16:30–19:30"-style time in its notes, else 09:00. Null without a date. */
+export function examStart(exam: ExamProfile | undefined): Date | null {
+	if (!exam?.date || !/^\d{4}-\d{2}-\d{2}$/.test(exam.date)) return null;
+	const t = (exam.time && /^\d{1,2}:\d{2}$/.test(exam.time) ? exam.time : null) ?? /\b(\d{1,2}):(\d{2})\s*[–-]\s*\d{1,2}:\d{2}/.exec(exam.notes ?? "")?.slice(1, 3).join(":") ?? "09:00";
+	const [y, m, d] = exam.date.split("-").map(Number) as [number, number, number];
+	const [hh, mm] = t.split(":").map(Number) as [number, number];
+	return new Date(y, m - 1, d, hh, mm);
 }
 
 export const emptyPractice = (): PracticeState => ({ version: 1, topics: [], plan: [], sources: [], bank: [], papers: [], attempts: [] });

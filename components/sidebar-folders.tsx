@@ -171,7 +171,7 @@ export function SidebarFolderRow({ folder, depth, open, dropActive, renaming, on
 	onRenameDone: () => void;
 }) {
 	const Icon = orchestrated === "practice" ? GraduationCapIcon : orchestrated ? WorkflowIcon : open ? FolderOpenIcon : FolderIcon;
-	const iconTone = orchestrated === "practice" ? "text-amber-400" : orchestrated ? "text-violet-400" : "text-muted-foreground";
+	const iconTone = orchestrated === "practice" ? "text-warning" : orchestrated ? "text-violet-400" : "text-muted-foreground";
 	return (
 		<SourceDragRow kind="folder" id={folder.id} name={folder.name} enabled={draggable && !renaming}
 			data-testid={`sidebar-folder-row-${folder.id}`} data-drop-active={dropActive} {...dropProps}

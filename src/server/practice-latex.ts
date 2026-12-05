@@ -16,7 +16,7 @@ import { execFile } from "node:child_process";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { math } from "micromark-extension-math";
 import { mathFromMarkdown } from "mdast-util-math";
-import type { Paper } from "../core/practice.ts";
+import type { Attempt, Paper } from "../core/practice.ts";
 
 type Node = { type: string; value?: string; depth?: number; ordered?: boolean; start?: number | null; children?: Node[] };
 
@@ -32,7 +32,7 @@ const UNICODE_MATH: Record<string, string> = {
 	"²": "^{2}", "³": "^{3}", "°": "^{\\circ}", "′": "'", "−": "-", "…": "\\ldots", "⋯": "\\cdots",
 };
 const UNICODE_RE = new RegExp(`[${Object.keys(UNICODE_MATH).join("")}]`, "g");
-const mathUnicode = (s: string) => s.replace(UNICODE_RE, (c) => `${UNICODE_MATH[c]} `).replace(/ ([}^_])/g, "$1");
+const mathUnicode = (s: string) => s.replace(UNICODE_RE, (c) => `${UNICODE_MATH[c]}\u0001`).replace(/\u0001(?=[}^_])/g, "").replace(/\u0001/g, " ");
 
 /** Plain text → LaTeX text (specials escaped, stray maths symbols set as maths). */
 export function texText(s: string): string {
@@ -113,6 +113,10 @@ const PREAMBLE = String.raw`\documentclass[11pt,a4paper]{article}
   {\footnotesize started}\\[5mm]\textcolor{gray}{\hrule}\vspace{3mm}{\footnotesize taken}\\[5mm]\mbox{}\hfill{\footnotesize min}\\[-1mm]\textcolor{gray}{\hrule}\vspace{1mm}}}}}
 \newcommand\qhead[2]{\noindent{\large\bfseries Question #1}\quad{\color{black!60}[#2]}\par\nobreak\vspace{2pt}}
 \newcommand\answerbox[2]{\fbox{\parbox[c][#2][c]{#1}{\mbox{}}}}
+% Answer keys: sub-parts with a hanging label, marks in the right margin.
+\newenvironment{solpart}[1]{\begin{list}{}{\setlength{\leftmargin}{9mm}\setlength{\labelwidth}{8mm}\setlength{\labelsep}{1mm}\setlength{\itemsep}{0pt}\setlength{\parsep}{6pt plus 2pt}\setlength{\topsep}{4pt}}\item[\textbf{#1}\hfill]}{\end{list}}
+\newcommand\solmarks[1]{\unskip\nobreak\hfill\penalty50\hskip1em\null\nobreak\hfill\mbox{\small\color{black!60}[#1]}}
+\newcommand\parttotal[1]{\marginpar{\small\textbf{#1 marks}}\ignorespaces}
 `;
 
 const marksLabel = (m: number) => `${m} mark${m === 1 ? "" : "s"}`;
@@ -155,13 +159,49 @@ ${questions}
 `;
 }
 
+/** Textbook layout for a converted solution: "(a)" paragraphs become
+ *  indented sub-parts with a hanging label, and "[3]" mark notes move to
+ *  the right margin (out of the text and out of displayed maths). */
+export function layoutSolution(tex: string): string {
+	const MARK = /\s*\[(\d{1,2})(?:\s*(?:marks?|pts?|points?))?\]/g;
+	const LABEL = /^(?:\\textbf\{\(([a-h]|i{1,3}|iv|vi{0,3}|ix|x)\)\}|\(([a-h]|i{1,3}|iv|vi{0,3}|ix|x)\))\s*/;
+	const out: string[] = [];
+	let open = false;
+	for (let block of tex.split(/\n{2,}/)) {
+		const label = LABEL.exec(block);
+		if (label) {
+			if (open) out.push("\\end{solpart}");
+			out.push(`\\begin{solpart}{(${label[1] ?? label[2]})}`);
+			open = true;
+			block = block.slice(label[0].length);
+			// "(b) [10] …": the part's total goes at the top of the margin.
+			const total = /^\[(\d{1,2})(?:\s*(?:marks?|pts?|points?))?\]\s*/.exec(block);
+			if (total) block = `\\parttotal{${total[1]}}${block.slice(total[0].length)}`;
+		}
+		const marks: string[] = [];
+		if (/^\\\[|^\\begin\{(?:align|gather|equation)/.test(block)) {
+			// Displayed maths: take a trailing "\quad [2]" out of the formula.
+			block = block.replace(/(?:\\q?quad|\\,|~|\s)*\[(\d{1,2})(?:\s*(?:marks?|pts?))?\](?=\s*(?:\\\\)?\s*\n?\\(?:\]|end\{))/g, (_, n: string) => { marks.push(n); return ""; });
+			// …and show it at the right of the formula's (last) line, like an equation number.
+			const tag = marks.length ? `\\tag*{\\small\\color{black!60}[${marks.join("+")}]}` : "";
+			out.push(tag ? block.replace(/(\s*)(\\\]|\\end\{(?:align|gather|equation)\*?\})(?![\s\S]*\\(?:\]|end\{(?:align|gather|equation)))/, `${tag}$1$2`) : block);
+		} else {
+			block = block.replace(MARK, (_, n: string) => { marks.push(n); return ""; });
+			const sum = marks.length > 1 ? `${marks.join("+")}` : marks[0];
+			out.push(block.trim() ? `${block}${sum ? `\\solmarks{${sum}}` : ""}` : (sum ? `\\solmarks{${sum}}` : ""));
+		}
+	}
+	if (open) out.push("\\end{solpart}");
+	return out.filter(Boolean).join("\n\n");
+}
+
 /** The answer key: questions in flow, each with its worked solution. */
 export function keyTex(paper: Paper, course: string): string {
 	const body = paper.questions.map((q) => String.raw`\needspace{0.3\textheight}
 \qhead{${q.n}}{${marksLabel(q.marks)}}
 {\color{black!70}${mdToTex(q.text)}\par}
 \vspace{2mm}\noindent\textbf{Solution.}\par
-${mdToTex(q.solution)}
+${layoutSolution(mdToTex(q.solution))}
 \par\vspace{4mm}{\color{rule}\hrule}\vspace{4mm}`).join("\n");
 	return String.raw`${PREAMBLE}
 \begin{document}
@@ -225,12 +265,83 @@ export function findPdflatex(): string | null {
 export class LatexError extends Error {}
 
 /** Compile a LaTeX document to PDF bytes. Errors quote the failing source line. */
-export async function compileTex(source: string): Promise<Buffer> {
+/** The marked paper, laid out like the paper itself: a results page, then
+ *  each question (typeset as on the paper) with the learner's marked
+ *  working directly below it and the feedback after. `images` are file
+ *  names passed to compileTex; print scans have no per-question split
+ *  (`scans`: whole pages after the results). */
+export function markedTex(paper: Paper, course: string, attempt: Pick<Attempt, "results" | "summary">, work: { n: number; images: string[] }[], scans: string[] = []): string {
+	const total = attempt.results.reduce((s, r) => s + r.marks, 0), max = attempt.results.reduce((s, r) => s + r.max, 0);
+	const time = (s?: number) => (s === undefined ? "---" : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`);
+	const rows = attempt.results.map((r) => `${r.n} & \\textbf{${r.marks}} / ${r.max} & ${time(r.seconds)} & ${r.mistakes.map((m) => `\\textbf{${texText(m.type)}}: ${texText(m.note)}`).join("\\newline ") || "---"} \\\\`).join("\n");
+	const img = (f: string) => String.raw`\work{${f}}`;
+	const questions = paper.questions.map((q) => {
+		const r = attempt.results.find((x) => x.n === q.n);
+		const mine = work.find((w) => w.n === q.n)?.images ?? [];
+		const head = r ? `${r.marks} / ${r.max} marks${r.seconds !== undefined ? ` \\textperiodcentered{} ${time(r.seconds)}` : ""}` : marksLabel(q.marks);
+		const feedback = r ? String.raw`\par\vspace{3mm}\noindent\fcolorbox{markred}{markred!4}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\color{markred!80!black}\textbf{Q${q.n}: ${r.marks}/${r.max}.} ${r.mistakes.map((m) => `\\textbf{${texText(m.type)}}: ${texText(m.note)}`).join("; ")}${r.mistakes.length ? "\\par" : ""} ${mdToTex(r.feedback)}}}` : "";
+		// Print: the working is on the scanned pages (the paper itself), so each
+		// question gets its text and feedback only.
+		if (scans.length) return String.raw`\par\vspace{5mm}
+\qhead{${q.n}}{${head}}
+${mdToTex(q.text)}
+${feedback}`;
+		return String.raw`\newpage
+\qhead{${q.n}}{${head}}
+${mdToTex(q.text)}
+\par\vspace{2mm}{\color{rule}\hrule}\vspace{2mm}
+${mine.length ? mine.map(img).join("\n") : "{\\color{black!50}\\itshape No working handed in for this question.}"}
+${feedback}`;
+	}).join("\n");
+	return String.raw`\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{microtype}
+\usepackage[a4paper,top=16mm,bottom=16mm,left=16mm,right=16mm]{geometry}
+\definecolor{rule}{gray}{0.78}
+\definecolor{markred}{RGB}{200,0,0}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt plus 2pt}
+\allowdisplaybreaks
+\newcommand\qhead[2]{\noindent{\large\bfseries Question #1}\quad{\color{markred}\bfseries #2}\par\nobreak\vspace{2pt}}
+% A page of working: as large as fits in the room left under the question
+% (a fresh page when that is under a third of a page).
+\newlength\lhroom
+\newcommand\work[1]{\par\setlength\lhroom{\dimexpr\pagegoal-\pagetotal-2\baselineskip\relax}\ifdim\lhroom<0.33\textheight\newpage\setlength\lhroom{0.95\textheight}\fi\ifdim\lhroom>0.95\textheight\setlength\lhroom{0.95\textheight}\fi\noindent\fcolorbox{rule}{white}{\includegraphics[width=\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax,height=\dimexpr\lhroom-2\fboxsep\relax,keepaspectratio]{#1}}\par}
+\begin{document}
+\thispagestyle{empty}
+{\small ${texText(course)} \textperiodcentered{} marked attempt}\par\vspace{2mm}
+{\LARGE\bfseries ${texText(paper.title)}\par}\vspace{3mm}
+{\Huge\color{markred}\bfseries ${total} / ${max}}\par\vspace{4mm}
+${mdToTex(attempt.summary)}\par\vspace{4mm}
+{\small\begin{tabularx}{\linewidth}{@{}l l l X@{}}
+\toprule
+\textbf{Q} & \textbf{Marks} & \textbf{Time} & \textbf{Mistakes} \\
+\midrule
+${rows}
+\bottomrule
+\end{tabularx}}
+${scans.length ? `${scans.map((f) => String.raw`\newpage\begin{center}\includegraphics[width=\linewidth,height=0.97\textheight,keepaspectratio]{${f}}\end{center}`).join("\n")}
+\newpage
+{\Large\bfseries Feedback by question}\par
+${questions}` : questions}
+\end{document}
+`;
+}
+
+/** Typeset `source`; `files` (images) are written next to it first. */
+export async function compileTex(source: string, files: Record<string, Buffer> = {}): Promise<Buffer> {
 	const pdflatex = findPdflatex();
 	if (!pdflatex) throw new LatexError("No LaTeX found (pdflatex). Install MacTeX, BasicTeX or TinyTeX.");
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-paper-"));
 	try {
 		fs.writeFileSync(path.join(dir, "paper.tex"), source);
+		for (const [name, bytes] of Object.entries(files)) fs.writeFileSync(path.join(dir, path.basename(name)), bytes);
 		const bin = path.dirname(fs.realpathSync(pdflatex));
 		const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH ?? "/usr/bin:/bin"}`, openin_any: "p", openout_any: "p", shell_escape: "f" };
 		const run = () => new Promise<void>((resolve, reject) => {

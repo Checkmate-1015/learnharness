@@ -91,7 +91,7 @@ export function PracticeDock({ viewReader, problemCallId, label, onDrillAsk, inp
 		finally { setAsking(false); }
 	};
 	const level = typeof input.difficulty === "number" ? Math.max(1, Math.min(3, Math.round(input.difficulty))) : null;
-	const dots = level ? <span data-testid="problem-difficulty" title={["Easier", "Standard", "Harder"][level - 1]} className="shrink-0 tracking-[0.15em] text-amber-400">{"●".repeat(level)}<span className="text-muted-foreground/40">{"●".repeat(3 - level)}</span></span> : null;
+	const dots = level ? <span data-testid="problem-difficulty" title={["Easier", "Standard", "Harder"][level - 1]} className="shrink-0 tracking-[0.15em] text-warning">{"●".repeat(level)}<span className="text-muted-foreground/40">{"●".repeat(3 - level)}</span></span> : null;
 	useLayoutEffect(() => {
 		if (!viewReader) return;
 		const read = () => thinkingRef.current;
@@ -174,7 +174,7 @@ export function PracticeDock({ viewReader, problemCallId, label, onDrillAsk, inp
 					{([["more", "More like this"], ["easier", "Easier"], ["harder", "Harder"]] as const).map(([kind, text]) => (
 						<button key={kind} type="button" disabled={asking} onClick={() => void ask(kind)} data-testid={`drill-ask-${kind}`}
 							title={kind === "more" ? "Add 3 more problems like this one" : `Add 3 problems like this one, a step ${kind === "easier" ? "easier" : "harder"}`}
-							className="rounded-full border border-border/70 px-2.5 py-1 text-muted-foreground transition-colors hover:border-amber-400/60 hover:text-foreground disabled:opacity-50">
+							className="rounded-full border border-border/70 px-2.5 py-1 text-muted-foreground transition-colors hover:border-warning/60 hover:text-foreground disabled:opacity-50">
 							{kind === "more" ? "+ " : kind === "easier" ? "↓ " : "↑ "}{text}
 						</button>
 					))}

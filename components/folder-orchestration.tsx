@@ -22,7 +22,7 @@ import { cn } from "@/lib/utils";
 export const ORCHESTRATOR_ACCENT = "text-violet-400";
 export const OrchestratorIcon = WorkflowIcon;
 /** LOCAL PATCH (practice-orchestrator): Exam Practice Orchestrators look different. */
-export const PRACTICE_ACCENT = "text-amber-400";
+export const PRACTICE_ACCENT = "text-warning";
 export const PracticeOrchestratorIcon = GraduationCapIcon;
 
 type ChangeResult = { state: OrchestrationState; chatId?: string; prompt?: string };
