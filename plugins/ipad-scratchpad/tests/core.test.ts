@@ -328,6 +328,16 @@ describe("two-finger tap", () => {
 		assert.deepEqual(tap((g) => { g.down(1, 0, 0, 0); g.down(2, 50, 0, 10); g.down(3, 90, 0, 20); return [g.up(1, 100), g.up(2, 110), g.up(3, 120)]; }), [false, false, false], "three fingers");
 		assert.deepEqual(tap((g) => { g.down(1, 0, 0, 0); return [g.up(1, 80)]; }), [false], "one finger");
 		assert.deepEqual(tap((g) => { g.down(1, 0, 0, 0); g.down(2, 50, 0, 10); g.cancel(1); return [g.up(2, 100)]; }), [false], "browser took it as a scroll");
-		assert.deepEqual(tap((g) => { g.down(1, 0, 0, 0); g.up(1, 40); g.down(2, 50, 0, 60); return [g.up(2, 100)]; }), [false], "one finger after another");
+		assert.deepEqual(tap((g) => { g.down(1, 0, 0, 0); g.up(1, 40); g.down(2, 50, 0, TAP_START_GAP_MS + 10); return [g.up(2, TAP_START_GAP_MS + 60)]; }), [false], "two separate one-finger taps");
+		assert.deepEqual(tap((g) => { g.down(1, 0, 0, 0); g.move(1, 0, TAP_MAX_MOVE + 5); g.up(1, 40); g.down(2, 50, 0, 60); return [g.up(2, 100)]; }), [false], "a flick then a finger");
+	});
+	it("a fast tap counts even when the first finger lifts before the second lands", () => {
+		assert.deepEqual(tap((g) => { g.down(1, 0, 0, 0); const a = g.up(1, 40); g.down(2, 50, 0, 60); return [a, g.up(2, 100)]; }), [false, true]);
+	});
+	it("a lone one-finger tap does not join a later tap", () => {
+		const g = new TwoFingerTap();
+		g.down(1, 0, 0, 0); g.up(1, 40);
+		g.down(2, 0, 0, 1000); g.down(3, 50, 0, 1010); g.up(2, 1080);
+		assert.equal(g.up(3, 1090), true);
 	});
 });

@@ -28,7 +28,8 @@ erase it, as in GoodNotes; Undo brings it back), and Appearance
 (Auto/Dark/Light).
 
 Two-finger tap anywhere on the page switches between pen and eraser (the
-Apple Pencil's own double-tap and squeeze never reach a web page).
+Apple Pencil's own double-tap and squeeze never reach a web page). Turn it off under
+**Two-finger tap to erase** in the settings panel.
 
 Lasso (the loop button next to the eraser), as in GoodNotes: draw any
 free-form loop around ink; it closes back to where you started, and the

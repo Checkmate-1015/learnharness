@@ -24,12 +24,12 @@ const SLIDERS = icon('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><
 
 // ── Persistent state (survives Safari reloading the tab) ──────────────────────
 type Theme = "auto" | "dark" | "light";
-interface Settings { pen: PenKind; presets: [number, number, number, number]; preset: 0 | 1 | 2 | 3; color: InkColor; smoothing: number; theme: Theme; scribble: boolean; scribbleTip?: boolean }
+interface Settings { pen: PenKind; presets: [number, number, number, number]; preset: 0 | 1 | 2 | 3; color: InkColor; smoothing: number; theme: Theme; scribble: boolean; scribbleTip?: boolean; twoFingerTap: boolean }
 interface Page { id: string; strokes: InkStroke[] }
 interface Saved { v: 1; settings: Settings; pages: { id: string; strokes: { id: string; c: InkColor; s: number; k: PenKind; p: number[] }[] }[]; lastAttach?: { attachId: string; signature: string } }
 
 const STORE = "lhpad.v1";
-const DEFAULT_SETTINGS: Settings = { pen: "fountain", presets: [1.2, 2.2, 3.6, 5.0], preset: 1, color: "ink", smoothing: 35, theme: "auto", scribble: true };
+const DEFAULT_SETTINGS: Settings = { pen: "fountain", presets: [1.2, 2.2, 3.6, 5.0], preset: 1, color: "ink", smoothing: 35, theme: "auto", scribble: true, twoFingerTap: true };
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const blankPage = (): Page => ({ id: uid(), strokes: [] });
 
@@ -266,6 +266,11 @@ function renderPanel(): void {
 	for (const [value, label] of [[true, "On"], [false, "Off"]] as const) {
 		scribbleRow.append(textButton(label, () => { settings.scribble = value; save(); renderPanel(); }, settings.scribble === value ? "is-active" : ""));
 	}
+	// LOCAL PATCH (two-finger eraser): the gesture can be turned off.
+	const twoFingerRow = el("div", "pad-segment");
+	for (const [value, label] of [[true, "On"], [false, "Off"]] as const) {
+		twoFingerRow.append(textButton(label, () => { settings.twoFingerTap = value; save(); renderPanel(); }, settings.twoFingerTap === value ? "is-active" : ""));
+	}
 	const sizeRow = el("div", "pad-inline"); sizeRow.append(size, sizeValue);
 	const smoothRow = el("div", "pad-inline"); smoothRow.append(smooth, smoothValue);
 	panel.append(
@@ -278,6 +283,8 @@ function renderPanel(): void {
 		previewCanvas,
 		row("Scribble to erase", scribbleRow),
 		el("p", "pad-hint", "Scrub back and forth over ink to erase it, as in GoodNotes. Undo brings it back."),
+		row("Two-finger tap to erase", twoFingerRow),
+		el("p", "pad-hint", "Tap the page with two fingers to switch between pen and eraser."),
 		row("Appearance", themeRow),
 		el("p", "pad-hint", "Auto follows your iPad's light/dark setting. Pages always reach the teacher as dark ink on white."),
 	);
@@ -625,7 +632,7 @@ function attachInput(view: View): void {
 	// LOCAL PATCH (two-finger eraser): a quick two-finger tap switches pen ↔ eraser.
 	canvas.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch") twoFingers.down(e.pointerId, e.clientX, e.clientY, e.timeStamp); });
 	canvas.addEventListener("pointermove", (e) => { if (e.pointerType === "touch") twoFingers.move(e.pointerId, e.clientX, e.clientY); });
-	canvas.addEventListener("pointerup", (e) => { if (e.pointerType === "touch" && twoFingers.up(e.pointerId, e.timeStamp)) toggleEraser(); });
+	canvas.addEventListener("pointerup", (e) => { if (e.pointerType === "touch" && twoFingers.up(e.pointerId, e.timeStamp) && settings.twoFingerTap) toggleEraser(); });
 	canvas.addEventListener("pointercancel", (e) => { if (e.pointerType === "touch") twoFingers.cancel(e.pointerId); });
 	const toPage = (e: PointerEvent): InkPoint => {
 		const rect = canvas.getBoundingClientRect();

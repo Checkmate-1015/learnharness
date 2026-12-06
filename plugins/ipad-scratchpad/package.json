@@ -1,6 +1,6 @@
 {
   "name": "learnharness-ipad-scratchpad",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "private": true,
   "type": "module",
   "description": "Write on an iPad with Apple Pencil and send your pages into LearnHarness answers.",
