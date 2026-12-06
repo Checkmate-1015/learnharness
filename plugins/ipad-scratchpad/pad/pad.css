@@ -103,6 +103,8 @@ body { font: 14px/1.5 var(--font-prose); -webkit-user-select: none; user-select:
 
 /* Pen settings popover (GoodNotes-style). */
 .pad-panel { position: absolute; top: calc(58px + env(safe-area-inset-top)); left: 12px; z-index: 4; width: 320px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); box-shadow: 0 8px 28px rgba(0,0,0,.4); }
+/* LOCAL PATCH (back to pen): the panel outgrew a landscape iPad; it scrolls inside itself. */
+.pad-panel { max-height: calc(100dvh - 70px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; }
 .pad-row { margin-bottom: 12px; }
 .pad-label { margin-bottom: 6px; font: 500 11px var(--font-ui); text-transform: uppercase; letter-spacing: .025em; color: var(--muted-foreground); }
 .pad-segment { display: flex; gap: 6px; }

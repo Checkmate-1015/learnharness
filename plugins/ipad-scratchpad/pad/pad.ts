@@ -24,12 +24,12 @@ const SLIDERS = icon('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><
 
 // ── Persistent state (survives Safari reloading the tab) ──────────────────────
 type Theme = "auto" | "dark" | "light";
-interface Settings { pen: PenKind; presets: [number, number, number, number]; preset: 0 | 1 | 2 | 3; color: InkColor; smoothing: number; theme: Theme; scribble: boolean; scribbleTip?: boolean; twoFingerTap: boolean }
+interface Settings { pen: PenKind; presets: [number, number, number, number]; preset: 0 | 1 | 2 | 3; color: InkColor; smoothing: number; theme: Theme; scribble: boolean; scribbleTip?: boolean; twoFingerTap: boolean; backToPen: boolean }
 interface Page { id: string; strokes: InkStroke[] }
 interface Saved { v: 1; settings: Settings; pages: { id: string; strokes: { id: string; c: InkColor; s: number; k: PenKind; p: number[] }[] }[]; lastAttach?: { attachId: string; signature: string } }
 
 const STORE = "lhpad.v1";
-const DEFAULT_SETTINGS: Settings = { pen: "fountain", presets: [1.2, 2.2, 3.6, 5.0], preset: 1, color: "ink", smoothing: 35, theme: "auto", scribble: true, twoFingerTap: true };
+const DEFAULT_SETTINGS: Settings = { pen: "fountain", presets: [1.2, 2.2, 3.6, 5.0], preset: 1, color: "ink", smoothing: 35, theme: "auto", scribble: true, twoFingerTap: true, backToPen: true };
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const blankPage = (): Page => ({ id: uid(), strokes: [] });
 
@@ -271,6 +271,11 @@ function renderPanel(): void {
 	for (const [value, label] of [[true, "On"], [false, "Off"]] as const) {
 		twoFingerRow.append(textButton(label, () => { settings.twoFingerTap = value; save(); renderPanel(); }, settings.twoFingerTap === value ? "is-active" : ""));
 	}
+	// LOCAL PATCH (back to pen)
+	const backToPenRow = el("div", "pad-segment");
+	for (const [value, label] of [[true, "On"], [false, "Off"]] as const) {
+		backToPenRow.append(textButton(label, () => { settings.backToPen = value; save(); renderPanel(); }, settings.backToPen === value ? "is-active" : ""));
+	}
 	const sizeRow = el("div", "pad-inline"); sizeRow.append(size, sizeValue);
 	const smoothRow = el("div", "pad-inline"); smoothRow.append(smooth, smoothValue);
 	panel.append(
@@ -285,6 +290,8 @@ function renderPanel(): void {
 		el("p", "pad-hint", "Scrub back and forth over ink to erase it, as in GoodNotes. Undo brings it back."),
 		row("Two-finger tap to erase", twoFingerRow),
 		el("p", "pad-hint", "Tap the page with two fingers to switch between pen and eraser."),
+		row("Back to pen after erasing", backToPenRow),
+		el("p", "pad-hint", "After an eraser stroke that erases something, the pad switches back to the pen. A stroke that misses keeps the eraser."),
 		row("Appearance", themeRow),
 		el("p", "pad-hint", "Auto follows your iPad's light/dark setting. Pages always reach the teacher as dark ink on white."),
 	);
@@ -694,6 +701,8 @@ function attachInput(view: View): void {
 			const { before, changed } = erasing; erasing = undefined;
 			if (changed) { undoStack.push(before); if (undoStack.length > 200) undoStack.shift(); redoStack = []; afterEdit(); paperEvent("erase"); }
 			else pages = before;
+			// LOCAL PATCH (back to pen): a stroke that erased something returns to the pen.
+			if (changed && tool === "eraser" && settings.backToPen) { tool = "pen"; renderTools(); toast("Pen"); }
 			return;
 		}
 		if (lasso) {
