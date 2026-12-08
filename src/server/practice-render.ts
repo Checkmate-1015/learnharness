@@ -157,32 +157,85 @@ export interface Annotation {
 	size?: number;
 }
 
-export interface ScanPage { dataUrl: string; width: number; height: number }
+/** A page of the learner's work. `n`: the question it belongs to (iPad
+ *  hand-ins); `keep`: how much of it, from the top (0–1), holds writing. */
+export interface ScanPage { dataUrl: string; width: number; height: number; n?: number; keep?: number }
 
-/** The learner's scan with the marks drawn on it, after a summary page. */
+/** The marked attempt, laid out like the LaTeX version (the fallback when
+ *  LaTeX is missing or fails): a results page, then each question with its
+ *  text, the learner's marked working under it and the feedback after.
+ *  Print scans have no per-question split: the whole pages come first, then
+ *  each question with its feedback.
+ *  LOCAL PATCH (marked-paper-questions): this version used to show only the
+ *  marked pages, so the questions went missing whenever LaTeX failed. */
 export function markedHtml(paper: Paper, course: string, attempt: Pick<Attempt, "results" | "summary">, pages: ScanPage[], annotations: Annotation[]): string {
 	const total = attempt.results.reduce((s, r) => s + r.marks, 0), max = attempt.results.reduce((s, r) => s + r.max, 0);
 	const fmtTime = (s?: number) => (s === undefined ? "—" : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`);
+	// The printable area of an A4 page inside BASE_CSS's @page margins.
+	const AREA_W = 180, AREA_H = 262;
 	const css = `${BASE_CSS}
-@page { size: A4; margin: 0; }
-.summary { padding: 16mm; page-break-after: always; }
+.summary { break-after: page; }
 table { border-collapse: collapse; width: 100%; font-size: 9.5pt; margin-top: 4mm; }
 td, th { border-bottom: 0.6px solid #ccc; padding: 1.5mm 2mm; vertical-align: top; text-align: left; }
 th { font-size: 8.5pt; color: #555; }
 .score { font-size: 22pt; color: #c00; font-weight: bold; }
-.page { width: 210mm; height: 297mm; display: flex; align-items: center; justify-content: center; page-break-after: always; overflow: hidden; }
-.frame { position: relative; }
-.frame img { display: block; width: 100%; height: 100%; }
-.frame svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.q { break-before: page; }
+.byq .q { break-before: auto; margin-top: 6mm; }
+.qhead { font-size: 13pt; font-weight: bold; margin-bottom: 1.5mm; break-after: avoid; }
+.qhead .got { color: #c00; margin-left: 3mm; }
+.rule { border-top: 0.6px solid #c8c8c8; margin: 2mm 0; }
+.none { color: #888; font-style: italic; }
+.work { margin: 0 auto 2mm; border: 0.6px solid #c8c8c8; overflow: hidden; break-inside: avoid; position: relative; }
+.work + .work { break-before: page; }
+/* A question's first page: its text, then the first page of working shrunk
+   into the room left (at least a third of a page), like the LaTeX version. */
+.first { display: flex; flex-direction: column; min-height: ${AREA_H}mm; }
+.first > * { flex: none; }
+.first > .room { flex: 1 1 0; min-height: ${(AREA_H / 3).toFixed(0)}mm; container-type: size; }
+.room .work { margin: 0 auto; }
+.sheet { position: relative; }
+.sheet img { display: block; width: 100%; height: 100%; }
+.sheet svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.scan { break-before: page; display: flex; justify-content: center; }
+.feedback { margin-top: 3mm; border: 1px solid #c80000; background: #fff6f6; color: #900; padding: 2mm 3mm; break-inside: avoid; }
+.feedback p:last-child { margin-bottom: 0; }
+h2 { break-before: page; font-size: 14pt; margin: 0 0 2mm; }
 `;
-	const rows = attempt.results.map((r) => `<tr><td>Q${r.n}</td><td><b>${r.marks}</b> / ${r.max}</td><td>${fmtTime(r.seconds)}</td><td>${r.mistakes.map((m) => `<b>${esc(m.type)}</b>: ${esc(m.note)}`).join("<br>") || "—"}</td><td>${mdToHtml(r.feedback)}</td></tr>`).join("");
-	const pagesHtml = pages.map((p, i) => {
-		const aspect = p.width / p.height;
-		// Fit inside 210 × 297 mm.
-		const w = Math.min(210, 297 * aspect), h = w / aspect;
-		const vw = 1000, vh = 1000 / aspect;
+	const rows = attempt.results.map((r) => `<tr><td>Q${r.n}</td><td><b>${r.marks}</b> / ${r.max}</td><td>${fmtTime(r.seconds)}</td><td>${r.mistakes.map((m) => `<b>${esc(m.type)}</b>: ${esc(m.note)}`).join("<br>") || "—"}</td></tr>`).join("");
+	// A page with its marks, shrunk to fit the printable area; `keep` crops
+	// off the unused bottom of an iPad page.
+	const sheet = (p: ScanPage, i: number, keep = 1) => {
+		const k = Math.min(1, Math.max(0.2, keep));
+		const w = Math.min(AREA_W, (AREA_H * p.width) / (p.height * k));
+		const vw = 1000, vh = (1000 * p.height) / p.width;
 		const marks = annotationSvg(annotations.filter((a) => a.page === i + 1), vw, vh);
-		return `<div class="page"><div class="frame" style="width:${w.toFixed(2)}mm;height:${h.toFixed(2)}mm"><img src="${p.dataUrl}"><svg viewBox="0 0 ${vw} ${vh.toFixed(1)}" preserveAspectRatio="none">${marks}</svg></div></div>`;
+		return {
+			width: w, shownHeight: (w * p.height * k) / p.width,
+			html: `<div class="sheet" style="width:${w.toFixed(2)}mm;height:${((w * p.height) / p.width).toFixed(2)}mm"><img src="${p.dataUrl}"><svg viewBox="0 0 ${vw} ${vh.toFixed(1)}" preserveAspectRatio="none">${marks}</svg></div>`,
+		};
+	};
+	const scans = pages.map((p, i) => ({ p, i })).filter(({ p }) => p.n === undefined);
+	const questions = paper.questions.map((q) => {
+		const r = attempt.results.find((x) => x.n === q.n);
+		const head = r ? `${r.marks} / ${r.max} marks${r.seconds !== undefined ? ` · ${fmtTime(r.seconds)}` : ""}` : `${q.marks} mark${q.marks === 1 ? "" : "s"}`;
+		const feedback = r ? `<div class="feedback"><p><b>Q${q.n}: ${r.marks}/${r.max}.</b> ${r.mistakes.map((m) => `<b>${esc(m.type)}</b>: ${esc(m.note)}`).join("; ")}</p>${mdToHtml(r.feedback)}</div>` : "";
+		const text = `<div class="qhead">Question ${q.n}<span class="got">${head}</span></div>${mdToHtml(q.text)}`;
+		if (scans.length) return `<section class="q">${text}${feedback}</section>`;
+		const mine = pages.map((p, i) => ({ p, i })).filter(({ p }) => p.n === q.n);
+		if (!mine.length) return `<section class="q">${text}<div class="rule"></div><p class="none">No working handed in for this question.</p>${feedback}</section>`;
+		const box = ({ p, i }: { p: ScanPage; i: number }, fit: boolean) => {
+			const k = Math.min(1, Math.max(0.2, p.keep ?? 1)), sh = sheet(p, i, k);
+			// In the room under the question: as large as fits, never larger
+			// than on a page of its own.
+			const size = fit
+				? `width:min(${sh.width.toFixed(2)}mm, 100cqw, calc(100cqh * ${(p.width / (p.height * k)).toFixed(4)}));aspect-ratio:${p.width} / ${(p.height * k).toFixed(1)}`
+				: `width:${sh.width.toFixed(2)}mm;height:${sh.shownHeight.toFixed(2)}mm`;
+			const inner = fit ? sh.html.replace(/style="width:[^"]*"/, `style="width:100%;aspect-ratio:${p.width} / ${p.height}"`) : sh.html;
+			return `<div class="work" style="${size}">${inner}</div>`;
+		};
+		const [first, ...rest] = mine;
+		const only = rest.length === 0;
+		return `<section class="q"><div class="first">${text}<div class="rule"></div><div class="room">${box(first!, true)}</div>${only ? feedback : ""}</div>${rest.map((m) => box(m, false)).join("")}${only ? "" : feedback}</section>`;
 	}).join("\n");
 	return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(paper.title)} — marked</title><style>${css}</style></head><body>
 <div class="summary">
@@ -190,9 +243,12 @@ th { font-size: 8.5pt; color: #555; }
 	<h1>${esc(paper.title)}</h1>
 	<div class="score">${total} / ${max}</div>
 	<div>${mdToHtml(attempt.summary)}</div>
-	<table><tr><th>Q</th><th>Marks</th><th>Time</th><th>Mistakes</th><th>Feedback</th></tr>${rows}</table>
+	<table><tr><th>Q</th><th>Marks</th><th>Time</th><th>Mistakes</th></tr>${rows}</table>
 </div>
-${pagesHtml}
+${scans.length ? `${scans.map(({ p, i }) => `<div class="scan">${sheet(p, i).html}</div>`).join("\n")}
+<div class="byq"><h2>Feedback by question</h2>
+${questions}
+</div>` : questions}
 </body></html>`;
 }
 
@@ -201,13 +257,15 @@ export function annotationSvg(annotations: Annotation[], vw: number, vh: number)
 	void vh;
 	return annotations.map((a) => {
 			const x = (a.x / 100) * vw, y = (a.y / 100) * vh, s = ((a.size ?? 8) / 100) * vw;
-			const red = `stroke="#d40000" fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"`;
+			// LOCAL PATCH (marked-paper-questions): the width is given once per shape;
+			// resvg rejects a repeated attribute (that broke the LaTeX marked paper).
+			const red = (width = 5) => `stroke="#d40000" fill="none" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"`;
 			const label = a.text ? `<text x="${x + 26}" y="${y + 10}" font-size="26" fill="#d40000" font-family="Bradley Hand, Comic Sans MS, cursive">${esc(a.text)}</text>` : "";
 			switch (a.kind) {
-				case "tick": return `<path d="M${x - 18},${y} L${x - 4},${y + 16} L${x + 22},${y - 22}" ${red}/>${label}`;
-				case "cross": return `<path d="M${x - 16},${y - 16} L${x + 16},${y + 16} M${x + 16},${y - 16} L${x - 16},${y + 16}" ${red}/>${label}`;
-				case "circle": return `<ellipse cx="${x}" cy="${y}" rx="${s / 2}" ry="${s / 3.2}" ${red} stroke-width="4"/>${a.text ? `<text x="${x + s / 2 + 8}" y="${y + 8}" font-size="24" fill="#d40000" font-family="Bradley Hand, Comic Sans MS, cursive">${esc(a.text)}</text>` : ""}`;
-				case "underline": return `<path d="M${x},${y} q${s / 4},6 ${s / 2},0 t${s / 2},0" ${red} stroke-width="4"/>${a.text ? `<text x="${x}" y="${y + 30}" font-size="24" fill="#d40000" font-family="Bradley Hand, Comic Sans MS, cursive">${esc(a.text)}</text>` : ""}`;
+				case "tick": return `<path d="M${x - 18},${y} L${x - 4},${y + 16} L${x + 22},${y - 22}" ${red()}/>${label}`;
+				case "cross": return `<path d="M${x - 16},${y - 16} L${x + 16},${y + 16} M${x + 16},${y - 16} L${x - 16},${y + 16}" ${red()}/>${label}`;
+				case "circle": return `<ellipse cx="${x}" cy="${y}" rx="${s / 2}" ry="${s / 3.2}" ${red(4)}/>${a.text ? `<text x="${x + s / 2 + 8}" y="${y + 8}" font-size="24" fill="#d40000" font-family="Bradley Hand, Comic Sans MS, cursive">${esc(a.text)}</text>` : ""}`;
+				case "underline": return `<path d="M${x},${y} q${s / 4},6 ${s / 2},0 t${s / 2},0" ${red(4)}/>${a.text ? `<text x="${x}" y="${y + 30}" font-size="24" fill="#d40000" font-family="Bradley Hand, Comic Sans MS, cursive">${esc(a.text)}</text>` : ""}`;
 				case "score": return `<text x="${x}" y="${y}" font-size="40" font-weight="bold" fill="#d40000" font-family="Bradley Hand, Comic Sans MS, cursive">${esc(a.text ?? "")}</text>`;
 				case "note": default: {
 					const words = (a.text ?? "").split(/\s+/);

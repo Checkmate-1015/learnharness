@@ -313,7 +313,7 @@ export async function markedPdf(paper: Paper, course: string, attempt: Attempt, 
 	} catch (e) {
 		console.warn("[practice] LaTeX marked paper failed, using HTML:", e instanceof Error ? e.message.slice(0, 300) : e);
 	}
-	const scanPages: ScanPage[] = pages.map((p) => { const d = checkImageDimensions(p.bytes, p.mime); return { dataUrl: `data:${p.mime};base64,${p.bytes.toString("base64")}`, width: d.width, height: d.height }; });
+	const scanPages: ScanPage[] = pages.map((p) => { const d = checkImageDimensions(p.bytes, p.mime); return { dataUrl: `data:${p.mime};base64,${p.bytes.toString("base64")}`, width: d.width, height: d.height, ...(p.n !== undefined ? { n: p.n } : {}), ...(p.keep !== undefined ? { keep: p.keep } : {}) }; });
 	return htmlToPdf(markedHtml(paper, course, attempt, scanPages, annotations));
 }
 
