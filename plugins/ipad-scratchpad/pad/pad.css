@@ -1,0 +1,154 @@
+/* LearnHarness tokens (app/globals.css): dark by default; light follows the iPad
+   unless the pen panel's Appearance forces one (html[data-theme]). */
+:root {
+	--background: #141414; --foreground: #e6e6e6; --card: #1c1c1c; --muted-foreground: #8d8d8d;
+	--border: #434343; --accent: #2a2a2a; --secondary: #2a2a2a; --primary: #e6e6e6; --primary-foreground: #141414;
+	--error: #ef4444; --success: #22c55e; --radius: 8px;
+	--font-ui: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+	--font-prose: -apple-system, "Source Sans 3", system-ui, sans-serif;
+	color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+	:root:not([data-theme="dark"]) {
+		--background: #f4f4f2; --foreground: #141414; --card: #ffffff; --muted-foreground: #6b6b6b;
+		--border: #d4d4d2; --accent: #e9e9e6; --secondary: #e4e4e1; --primary: #141414; --primary-foreground: #ffffff;
+		color-scheme: light;
+	}
+}
+:root[data-theme="light"] {
+	--background: #f4f4f2; --foreground: #141414; --card: #ffffff; --muted-foreground: #6b6b6b;
+	--border: #d4d4d2; --accent: #e9e9e6; --secondary: #e4e4e1; --primary: #141414; --primary-foreground: #ffffff;
+	color-scheme: light;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: var(--background); color: var(--foreground); overflow: hidden; }
+body { font: 14px/1.5 var(--font-prose); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#app { position: fixed; inset: 0; display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); }
+
+/* Top bar: Drawing Pad's compact tool cluster on the left, actions on the right. */
+.pad-bar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--background); position: relative; z-index: 3; }
+.pad-tools, .pad-actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+.pad-tools { overflow-x: auto; scrollbar-width: none; }
+.pad-sep { width: 1px; height: 22px; background: var(--border); margin: 0 2px; flex: 0 0 auto; }
+.pad-btn { flex: 0 0 auto; height: 34px; min-width: 34px; padding: 0 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--foreground); font: 500 13px var(--font-ui); display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
+.pad-btn:active { background: var(--accent); }
+.pad-btn:disabled { opacity: .5; cursor: default; }
+.pad-btn.is-active { background: var(--secondary); border-color: var(--muted-foreground); }
+.pad-icon { width: 34px; padding: 0; }
+.pad-icon svg { width: 17px; height: 17px; }
+.pad-preset { width: 34px; padding: 0; }
+/* Portrait is too narrow for every tool: drop the size and colour balls so undo/redo
+   stay on screen. Both live in the pen settings panel (size balls, slider, colours). */
+@media (orientation: portrait) { .pad-preset, .pad-color { display: none; } }
+/* Pen panel size presets: ball on top, its size underneath. */
+.pad-preset-choice { height: 56px; flex-direction: column; gap: 6px; padding: 0 4px; }
+.pad-preset-choice .pad-dot { flex: 0 0 auto; }
+.pad-preset-value { font-size: 12px; line-height: 1; }
+.pad-dot { display: block; border-radius: 50%; }
+.pad-color { width: 34px; padding: 0; }
+.pad-swatch { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--border); }
+.pad-primary { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+.pad-primary:active { opacity: .85; background: var(--primary); }
+.pad-outline { background: transparent; }
+.pad-status { display: flex; align-items: center; gap: 6px; max-width: 18rem; font: 12px var(--font-ui); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pad-status-text { overflow: hidden; text-overflow: ellipsis; }
+.pad-status-dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--muted-foreground); opacity: .6; }
+.pad-status-dot.is-on { background: var(--success); opacity: 1; }
+
+/* Scroll area: fingers scroll, the Pencil writes. */
+.pad-scroller { flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 14px 16px calc(40px + env(safe-area-inset-bottom)); }
+.pad-pages { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+.pad-page { position: relative; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; box-shadow: 0 1px 8px rgba(0,0,0,.25); }
+.pad-page::after { content: attr(data-index); position: absolute; right: 10px; bottom: 6px; font: 11px var(--font-ui); color: var(--muted-foreground); pointer-events: none; }
+.pad-canvas { display: block; touch-action: pan-y; }
+.pad-wet { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; }
+
+/* Lasso selection: the loop itself is the highlight (pad.ts sets its
+   stroke widths in page units); only its inside and the handles take touches. */
+.pad-sel { position: absolute; left: 0; top: 0; z-index: 2; overflow: visible; pointer-events: none; }
+.pad-sel-shape { fill: rgba(59, 130, 246, .08); fill-rule: evenodd; stroke: #3b82f6; stroke-linejoin: round; pointer-events: fill; touch-action: none; cursor: move; }
+.pad-sel-hit { fill: transparent; pointer-events: all; touch-action: none; }
+.pad-sel-dot { fill: var(--card); stroke: #3b82f6; pointer-events: none; }
+.pad-sel-handle[data-corner="nw"], .pad-sel-handle[data-corner="se"] { cursor: nwse-resize; }
+.pad-sel-handle[data-corner="ne"], .pad-sel-handle[data-corner="sw"] { cursor: nesw-resize; }
+.pad-sel-menu { position: absolute; z-index: 3; display: flex; align-items: center; gap: 6px; padding: 5px 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); box-shadow: 0 4px 16px rgba(0, 0, 0, .3); white-space: nowrap; }
+.pad-sel-menu[hidden] { display: none; }
+.pad-sel-menu .pad-btn { height: 30px; padding: 0 10px; }
+.pad-sel-color { width: 24px; height: 24px; flex: 0 0 auto; padding: 0; border-radius: 50%; border: 1px solid var(--border); cursor: pointer; }
+.pad-add-page { display: flex; margin: 18px auto 0; }
+
+/* Question card (read-only reference; answers are chosen on the Mac). */
+.pad-question { max-width: 1100px; margin: 0 auto 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); -webkit-user-select: text; user-select: text; }
+.pad-q-head { display: flex; width: 100%; justify-content: space-between; align-items: center; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+.pad-q-label { font: 500 11px var(--font-ui); text-transform: uppercase; letter-spacing: .025em; color: var(--muted-foreground); }
+.pad-q-toggle { font: 11px var(--font-ui); color: var(--muted-foreground); }
+.pad-q-text { margin-top: 8px; font-size: 16px; font-weight: 500; line-height: 1.55; }
+.pad-q-details { margin-top: 8px; font-size: 14px; color: var(--muted-foreground); }
+/* Question Markdown (pad/markdown.ts): paragraphs, lists, tables. */
+.pad-md p { margin: 0; }
+.pad-md > :not(:first-child) { margin-top: .6em; }
+.pad-md ul, .pad-md ol { margin-bottom: 0; padding-left: 1.5em; }
+.pad-md li + li { margin-top: .2em; }
+.pad-md code { font: .9em var(--font-ui); padding: 1px 4px; border-radius: 4px; background: var(--accent); }
+.pad-md .pad-md-heading { font-weight: 600; }
+.pad-md-table { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.pad-md-table table { border-collapse: collapse; font-weight: 400; }
+.pad-md-table th, .pad-md-table td { border: 1px solid var(--border); padding: 6px 14px; text-align: center; vertical-align: middle; }
+.pad-md-table th { font-weight: 600; background: var(--accent); }
+.pad-q-muted { margin: 8px 0 0; font-size: 13px; color: var(--muted-foreground); }
+.pad-q-options { margin: 10px 0 0; padding: 0; list-style: none; counter-reset: option; display: grid; gap: 6px; }
+.pad-q-option { counter-increment: option; display: flex; gap: 10px; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; }
+.pad-q-option::before { content: counter(option, upper-alpha); font: 500 12px var(--font-ui); color: var(--muted-foreground); padding-top: 2px; }
+.pad-question .pad-outline { margin-top: 10px; }
+
+/* Pen settings popover (GoodNotes-style). */
+.pad-panel { position: absolute; top: calc(58px + env(safe-area-inset-top)); left: 12px; z-index: 4; width: 320px; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); box-shadow: 0 8px 28px rgba(0,0,0,.4); }
+.pad-row { margin-bottom: 12px; }
+.pad-label { margin-bottom: 6px; font: 500 11px var(--font-ui); text-transform: uppercase; letter-spacing: .025em; color: var(--muted-foreground); }
+.pad-segment { display: flex; gap: 6px; }
+.pad-segment .pad-btn { flex: 1 1 0; }
+.pad-inline { display: flex; align-items: center; gap: 10px; }
+.pad-slider { flex: 1 1 auto; accent-color: var(--foreground); height: 28px; }
+.pad-value { width: 3.2em; text-align: right; font: 12px var(--font-ui); color: var(--muted-foreground); }
+.pad-hint { margin: -6px 0 12px; font-size: 12px; color: var(--muted-foreground); }
+.pad-colors { display: flex; gap: 10px; }
+.pad-color-choice { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--border); cursor: pointer; }
+.pad-color-choice.is-active { border-color: var(--foreground); box-shadow: 0 0 0 2px var(--card) inset; }
+.pad-preview { display: block; margin-top: 4px; border: 1px solid var(--border); border-radius: 8px; }
+
+.pad-toast { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px); max-width: min(34rem, 90vw); padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--foreground); font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 5; }
+.pad-toast.is-visible { opacity: 1; transform: translate(-50%, 0); }
+.pad-toast.is-error { border-color: var(--error); }
+
+/* Exam paper mode: the question strip under the toolbar. */
+.pad-paper-bar { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--card); position: relative; z-index: 2; }
+.pad-paper-head { display: flex; flex-direction: column; min-width: 0; max-width: 16rem; flex: 0 1 auto; }
+.pad-paper-title { font: 600 13px var(--font-prose); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pad-paper-total { font: 12px var(--font-ui); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.pad-paper-total.is-over { color: var(--error); }
+.pad-paper-tabs { flex: 1 1 auto; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.pad-paper-tab { flex-direction: column; gap: 0; height: 40px; padding: 0 10px; line-height: 1.1; }
+.pad-paper-tab.is-active { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+.pad-paper-tab.is-started:not(.is-active) { border-color: var(--muted-foreground); }
+.pad-paper-clock { font: 11px var(--font-ui); opacity: .75; font-variant-numeric: tabular-nums; }
+.pad-paper-invite { flex: 1 1 auto; font: 13px var(--font-prose); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pad-next-q { display: flex; margin: 18px auto 0; }
+.pad-add-page + .pad-next-q { margin-top: 10px; }
+.pad-paper-bar[hidden], .pad-next-q[hidden], .pad-btn[hidden] { display: none; }
+
+/* Exam paper cover: nothing is timed until Start. */
+.pad-cover { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 28px 16px 48px; }
+.pad-cover[hidden], .pad-pages[hidden] { display: none; }
+.pad-cover-sheet { width: min(100%, 760px); background: var(--pad-sheet, #fff); color: #111; border-radius: 12px; padding: 28px 32px; box-shadow: 0 1px 4px rgba(0,0,0,.18); }
+.pad-cover-course { font-size: 14px; opacity: .65; }
+.pad-cover-title { margin: 6px 0 10px; font-size: 28px; line-height: 1.2; }
+.pad-cover-facts { font-size: 16px; font-weight: 600; }
+.pad-cover-instructions { margin-top: 16px; font-size: 15px; line-height: 1.55; }
+.pad-cover-start { font-size: 20px; padding: 12px 48px; }
+.pad-cover-note { margin: 0; font-size: 13px; opacity: .65; }
+.pad-latex { display: block; max-width: 100%; height: auto; }
+.pad-cover-sheet .pad-latex { margin: -12px -16px; max-width: calc(100% + 32px); }
+.pad-q-text .pad-latex { margin-top: 4px; }
+.pad-q-text .pad-latex { filter: invert(.9) hue-rotate(180deg); border-radius: 6px; }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .pad-q-text .pad-latex { filter: none; } }
+:root[data-theme="light"] .pad-q-text .pad-latex { filter: none; }

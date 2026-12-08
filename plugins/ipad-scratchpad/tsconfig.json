@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "baseUrl": ".",
+    "paths": {
+      "@earendil-works/*": ["../learnharness/node_modules/@earendil-works/*"],
+      "typebox": ["../learnharness/node_modules/typebox"],
+      "typebox/*": ["../learnharness/node_modules/typebox/*"]
+    }
+  },
+  "include": ["src/**/*.ts", "pad/**/*.ts", "tests/**/*.ts"]
+}

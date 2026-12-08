@@ -1,0 +1,26 @@
+{
+  "name": "learnharness-ipad-scratchpad",
+  "version": "0.6.3",
+  "private": true,
+  "type": "module",
+  "description": "Write on an iPad with Apple Pencil and send your pages into LearnHarness answers.",
+  "scripts": {
+    "sdk": "node ../../scripts/build-plugin-types.mjs .sdk",
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "install:local": "npm run build && node scripts/install.mjs"
+  },
+  "dependencies": {
+    "katex": "0.18.2",
+    "perfect-freehand": "1.2.3",
+    "qrcode-generator": "2.0.4"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.3",
+    "esbuild": "0.28.2",
+    "learnharness-plugin-api": "file:.sdk",
+    "tsx": "4.23.12",
+    "typescript": "5.9.3"
+  }
+}

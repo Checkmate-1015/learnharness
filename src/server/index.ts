@@ -5,6 +5,11 @@
  */
 
 export * from "./chat-handler.ts";
+// LOCAL PATCH (practice-orchestrator): announce iPad hand-ins in the Exam
+// Practice orchestrator chat. Started with the server module (not from
+// instrumentation: its file trace has no data/ excludes).
+import { startHandInWatcher } from "./practice-handin-watch.ts";
+if (process.env.NEXT_RUNTIME === "nodejs") startHandInWatcher();
 export * from "./events-stream.ts";
 export * from "./chats.ts";
 export * from "./graph.ts";

@@ -403,6 +403,13 @@ async function shoot(page, selector, file) {
  *  own fetch), and box widths hold still for three polls in a row. */
 async function openChat(page, origin, id, font) {
 	await page.goto(`${origin}/chat/${id}`, { waitUntil: "load", timeout: 120_000 });
+	// A session opens on its recent messages; earlier ones load as the
+	// reader scrolls up. Scroll up until the plan (in earlier history) is in.
+	for (let i = 0; i < 100; i++) {
+		if (await page.$('[data-testid=plan-block-full] svg[aria-label="Plan diagram"]')) break;
+		await page.evaluate(() => document.querySelector("[data-testid=history-sentinel]")?.scrollIntoView({ block: "start" }));
+		await new Promise((r) => setTimeout(r, 400));
+	}
 	await page.waitForSelector('[data-testid=plan-block-full] svg[aria-label="Plan diagram"]', { timeout: 60_000 });
 	await page.waitForFunction(
 		(fontPattern) => {
