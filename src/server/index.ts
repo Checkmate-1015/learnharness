@@ -77,3 +77,5 @@ export { practiceStore, paperDir } from "../store/practice.ts";
 export { displayGroupsStore } from "../store/display-groups.ts";
 // LOCAL PATCH (send-smoothness)
 export { readChatShared, readChatHead } from "../store/chats.ts";
+// LOCAL PATCH (heic-attachments)
+export { heicToJpeg } from "./heic.ts";

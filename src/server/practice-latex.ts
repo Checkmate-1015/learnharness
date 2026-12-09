@@ -30,7 +30,17 @@ const UNICODE_MATH: Record<string, string> = {
 	"λ": "\\lambda", "μ": "\\mu", "ν": "\\nu", "ξ": "\\xi", "π": "\\pi", "ρ": "\\rho", "σ": "\\sigma", "τ": "\\tau", "φ": "\\varphi", "χ": "\\chi", "ψ": "\\psi", "ω": "\\omega",
 	"Γ": "\\Gamma", "Δ": "\\Delta", "Θ": "\\Theta", "Λ": "\\Lambda", "Π": "\\Pi", "Σ": "\\Sigma", "Φ": "\\Phi", "Ψ": "\\Psi", "Ω": "\\Omega",
 	"²": "^{2}", "³": "^{3}", "°": "^{\\circ}", "′": "'", "−": "-", "…": "\\ldots", "⋯": "\\cdots",
+	// Symbols tutors write in feedback (LOCAL PATCH, marked-paper-questions).
+	"↑": "\\uparrow", "↓": "\\downarrow", "↔": "\\leftrightarrow", "⇐": "\\Leftarrow", "⇑": "\\Uparrow", "⇓": "\\Downarrow",
+	"✓": "\\checkmark", "✔": "\\checkmark", "✗": "\\times", "✘": "\\times", "□": "\\square", "⬜": "\\square", "■": "\\blacksquare",
+	"½": "\\tfrac{1}{2}", "¼": "\\tfrac{1}{4}", "¾": "\\tfrac{3}{4}", "⅓": "\\tfrac{1}{3}", "⅔": "\\tfrac{2}{3}",
+	"∝": "\\propto", "∴": "\\therefore", "∵": "\\because", "∼": "\\sim", "≪": "\\ll", "≫": "\\gg", "⊥": "\\perp", "∠": "\\angle", "∘": "\\circ", "≅": "\\cong", "∧": "\\wedge", "∨": "\\vee", "¬": "\\neg",
+	"⁰": "^{0}", "¹": "^{1}", "⁴": "^{4}", "⁵": "^{5}", "⁶": "^{6}", "⁷": "^{7}", "⁸": "^{8}", "⁹": "^{9}", "⁺": "^{+}", "⁻": "^{-}", "ⁿ": "^{n}",
+	"₀": "_{0}", "₁": "_{1}", "₂": "_{2}", "₃": "_{3}", "₄": "_{4}", "₅": "_{5}", "₆": "_{6}", "₇": "_{7}", "₈": "_{8}", "₉": "_{9}", "₊": "_{+}", "₋": "_{-}",
+	"ₜ": "_{t}", "ᵢ": "_{i}", "ⱼ": "_{j}", "ₙ": "_{n}", "ₖ": "_{k}",
 };
+// In running text a √ has nothing to take as its argument (`$\sqrt$MSE` does not typeset).
+const TEXT_MATH: Record<string, string> = { ...UNICODE_MATH, "√": "\\surd" };
 const UNICODE_RE = new RegExp(`[${Object.keys(UNICODE_MATH).join("")}]`, "g");
 const mathUnicode = (s: string) => s.replace(UNICODE_RE, (c) => `${UNICODE_MATH[c]}\u0001`).replace(/\u0001(?=[}^_])/g, "").replace(/\u0001/g, " ");
 
@@ -42,7 +52,7 @@ export function texText(s: string): string {
 		.replace(/~/g, "\\textasciitilde{}").replace(/\^/g, "\\textasciicircum{}")
 		.replace(/\u0000/g, "\\textbackslash{}")
 		.replace(/[<>|]/g, (c) => `$${c === "|" ? "\\vert" : c}$`)
-		.replace(UNICODE_RE, (c) => `$${UNICODE_MATH[c]}$`);
+		.replace(UNICODE_RE, (c) => `$${TEXT_MATH[c]}$`);
 }
 
 function toTex(node: Node): string {

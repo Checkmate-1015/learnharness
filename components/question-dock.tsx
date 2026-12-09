@@ -195,6 +195,9 @@ export interface QuestionDockProps {
 	/** Restore only this call's unconfirmed submission after recovery. */
 	initialDraft?: QuestionFormDraft;
 	onSaveDraft?: (draft: QuestionFormDraft) => void;
+	/** LOCAL PATCH (kept-drafts): the form as the learner types, for keeping
+	 *  an unsent answer across chat switches and restarts. */
+	onDraftChange?: (draft: QuestionFormDraft) => void;
 	/** Escape in a question field stops dictation (STT wave) — threaded
 	 *  from the page that owns the dictation hook. */
 	onEscape?: () => void;
@@ -237,6 +240,7 @@ export function QuestionDock({
 	preparing,
 	initialDraft,
 	onSaveDraft,
+	onDraftChange,
 	onEscape,
 	phase = "probe",
 	dictationClaim = true,
@@ -297,6 +301,7 @@ export function QuestionDock({
 					preparing={preparing}
 					initialDraft={initialDraft}
 					onSaveDraft={onSaveDraft}
+					onDraftChange={onDraftChange}
 					onEscape={onEscape}
 					workingRef={workingRef}
 					dictationClaim={dictationClaim}
@@ -392,6 +397,7 @@ function QuestionDockForm({
 	preparing,
 	initialDraft,
 	onSaveDraft,
+	onDraftChange,
 	onEscape,
 	dictationClaim = true,
 	compactionRunning = false,
@@ -524,6 +530,12 @@ function QuestionDockForm({
 	const mounted = useRef(true);
 	useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 	const formValues = useRef({ sel, other, confIdx }); formValues.current = { sel, other, confIdx };
+	// LOCAL PATCH (kept-drafts): the form is saved as the learner types, so a
+	// half-written answer survives switching chats and restarts.
+	const saveDraftRef = useRef(onDraftChange); saveDraftRef.current = onDraftChange;
+	useEffect(() => {
+		saveDraftRef.current?.({ selection: { ...sel, selected: new Set(sel.selected) }, thinking, other, text, confidenceIndex: confIdx });
+	}, [sel, thinking, other, text, confIdx]);
 	useLayoutEffect(() => {
 		if (!viewReader) return;
 		const read = (): NativeQuestionViewState => {
