@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { pngSize } from "./png.ts";
-import { MAX_IMAGE_SIDE, MAX_PAPER_PAGES, MAX_PAPER_STROKES, type PadPaper } from "./shared.ts";
+import { MAX_IMAGE_SIDE, MAX_PAPER_PAGES, MAX_PAPER_STROKES, type PadPaper, type PadSheet } from "./shared.ts";
 
 /** Written by LearnHarness at <data>/practice/ipad-paper.json. */
 export const ACTIVE_PAPER_FILE = path.join("practice", "ipad-paper.json");
@@ -39,12 +39,36 @@ export function parseActivePaper(raw: unknown): ActivePaper | null {
 	}).slice(0, 60);
 	if (!questions.length) return null;
 	const str = (v: unknown, max = 400) => (typeof v === "string" && v.trim() ? v.slice(0, max) : null);
+	const sheets = parseSheets(r.sheets, new Set(questions.map((q) => q.n)));
 	return {
 		key: `${r.folderId}/${r.paperId}`, folderId: r.folderId, paperId: r.paperId,
 		title: str(r.title) ?? "Exam paper", course: str(r.course), instructions: str(r.instructions, 4000),
 		durationMinutes: typeof r.durationMinutes === "number" && r.durationMinutes > 0 ? r.durationMinutes : null,
 		questions, submittedAt: str(r.submittedAt, 40), images: r.images === true,
+		...(r.images === true && sheets.length ? { sheets } : {}),
 	};
+}
+
+const SHEET_ID = /^mc\d{1,3}$/;
+/** LOCAL PATCH (mc-pages): MC pages; any malformed one is dropped (its
+ *  questions then get a page each), and a question sits on one page at most. */
+export function parseSheets(raw: unknown, known: Set<number>): PadSheet[] {
+	if (!Array.isArray(raw)) return [];
+	const seen = new Set<number>();
+	return raw.slice(0, 30).flatMap((x): PadSheet[] => {
+		const r = x as Record<string, unknown> | null;
+		if (!r || typeof r.id !== "string" || !SHEET_ID.test(r.id) || !Array.isArray(r.slots) || !r.slots.length || r.slots.length > 10) return [];
+		const slots = r.slots.map((y) => {
+			const sl = y as Record<string, unknown> | null;
+			return { n: sl?.n, top: sl?.top, bottom: sl?.bottom };
+		});
+		const ok = slots.every((sl, i) => Number.isInteger(sl.n) && known.has(sl.n as number) && !seen.has(sl.n as number)
+			&& typeof sl.top === "number" && typeof sl.bottom === "number" && sl.top < sl.bottom
+			&& (i === 0 || sl.top === slots[i - 1]!.bottom));
+		if (!ok) return [];
+		for (const sl of slots) seen.add(sl.n as number);
+		return [{ id: r.id, slots: slots as PadSheet["slots"] }];
+	});
 }
 
 export function readActivePaper(dataDir: string | null): ActivePaper | null {
@@ -56,14 +80,17 @@ export function readActivePaper(dataDir: string | null): ActivePaper | null {
 /** A LaTeX-rendered page of the open paper: "cover" or a question number. */
 export function paperImagePath(dataDir: string | null, paper: ActivePaper | null, which: string): string | null {
 	if (!dataDir || !paper?.images) return null;
-	const name = which === "cover" ? "cover.png" : /^\d{1,3}$/.test(which) && paper.questions.some((q) => q.n === Number(which)) ? `q${Number(which)}.png` : null;
+	const name = which === "cover" ? "cover.png"
+		: /^\d{1,3}$/.test(which) && paper.questions.some((q) => q.n === Number(which)) ? `q${Number(which)}.png`
+		: paper.sheets?.some((s) => s.id === which) ? `${which}.png` : null;
 	return name ? path.join(dataDir, "practice", paper.folderId, "papers", paper.paperId, "ipad-pages", name) : null;
 }
 
 export const publicPaper = ({ folderId: _f, paperId: _p, ...paper }: ActivePaper): PadPaper => paper;
 
 // ── Hand-in ──────────────────────────────────────────────────────────────────
-export interface SubmittedPage { data: string; width: number; height: number; scale: number; pageId: string }
+/** `sheet`: the MC page printed under the ink (LOCAL PATCH mc-pages). */
+export interface SubmittedPage { data: string; width: number; height: number; scale: number; pageId: string; sheet?: string }
 export interface StrokeRecord { page: string; t0: number; t1: number; x0: number; x1: number; y0: number; y1: number; erased: boolean }
 export interface QuestionHandIn { n: number; seconds: number; firstStrokeAt: number | null; lastStrokeAt: number | null; pages: SubmittedPage[]; strokes: StrokeRecord[] }
 export interface PaperEvent { t: number; type: string; n: number | null }
@@ -86,7 +113,8 @@ export function parseHandIn(body: unknown, paper: ActivePaper): PaperHandIn {
 			const p = rawPage as Record<string, unknown>;
 			const size = typeof p?.data === "string" ? pngSize(p.data) : null;
 			if (!size || size.width > MAX_IMAGE_SIDE || size.height > MAX_IMAGE_SIDE) throw new Error(`Question ${q.n}, page ${i + 1} is not a valid page image.`);
-			return { data: p.data as string, ...size, scale: num(p.scale, 1), pageId: typeof p.pageId === "string" ? p.pageId.slice(0, 64) : String(i) };
+			const sheet = typeof p.sheet === "string" && paper.sheets?.some((s) => s.id === p.sheet) ? p.sheet : undefined;
+			return { data: p.data as string, ...size, scale: num(p.scale, 1), pageId: typeof p.pageId === "string" ? p.pageId.slice(0, 64) : String(i), ...(sheet ? { sheet } : {}) };
 		});
 		const strokes = (Array.isArray(q.strokes) ? q.strokes : []).map((rawStroke): StrokeRecord => {
 			const s = rawStroke as Record<string, unknown>;
@@ -126,7 +154,7 @@ export function writeHandIn(dataDir: string, paper: ActivePaper, handIn: PaperHa
 					const file = `q${q.n}-p${i + 1}.png`;
 					fs.writeFileSync(path.join(staging, file), Buffer.from(p.data, "base64"));
 					pages++;
-					return { file, pageId: p.pageId, width: p.width, height: p.height, scale: p.scale };
+					return { file, pageId: p.pageId, width: p.width, height: p.height, scale: p.scale, ...(p.sheet ? { sheet: p.sheet } : {}) };
 				}),
 				strokes: q.strokes,
 			})),

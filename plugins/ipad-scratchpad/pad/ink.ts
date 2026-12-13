@@ -230,9 +230,12 @@ export function inkBounds(stroke: Pick<InkStroke, "size" | "pen">, points: reado
 }
 
 /** Paint a whole page into a context already scaled to page units. */
-export function paintPage(g: CanvasRenderingContext2D, strokes: readonly InkStroke[], palette: Palette, width: number, height: number): void {
+/** `background`: printed matter under the ink (LOCAL PATCH mc-pages: an MC
+ *  page's questions), drawn over the whole page. */
+export function paintPage(g: CanvasRenderingContext2D, strokes: readonly InkStroke[], palette: Palette, width: number, height: number, background?: CanvasImageSource | null): void {
 	g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, g.canvas.width, g.canvas.height); g.restore();
 	g.fillStyle = palette.paper; g.fillRect(0, 0, width, height);
+	if (background) g.drawImage(background, 0, 0, width, height);
 	for (const stroke of strokes) paintStroke(g, stroke, palette);
 }
 

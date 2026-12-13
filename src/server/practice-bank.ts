@@ -9,11 +9,12 @@ import { practiceScopeOf, type PracticeScope } from "./practice.ts";
 import { ipadPages, openPaperOnIpad, processSummary, readIpadHandIn, timeOverlay } from "./practice-ipad.ts";
 import { folderLineage } from "../core/orchestration.ts";
 import {
-	guessSourceKind, localDay, MISTAKE_TYPES, QUESTION_ORIGINS, READABLE_EXTENSIONS, shortId, slug, SOURCE_KINDS,
-	type Attempt, type AttemptResult, type BankQuestion, type MistakeType, type Paper, type PaperQuestion, type QuestionOrigin, type SourceFile, type SourceKind,
+	guessSourceKind, isMultipleChoice, localDay, MISTAKE_TYPES, QUESTION_ORIGINS, READABLE_EXTENSIONS, shortId, slug, SOURCE_KINDS,
+	type Attempt, type AttemptResult, type BankQuestion, type McSheet, type MistakeType, SHEET_H, type Paper, type PaperQuestion, type QuestionOrigin, type SourceFile, type SourceKind,
 } from "../core/practice.ts";
 import { compileTex, findPdflatex, ipadTex, keyTex, markedTex, paperTex } from "./practice-latex.ts";
 import { annotationSvg, keyHtml, markedHtml, paperHtml, type Annotation, type ScanPage } from "./practice-render.ts";
+import { composeSheet, pngDimensions, planSheets } from "./practice-mc-sheets.ts";
 import { getHeadless, htmlToPdf } from "../agent/subagents/headless.ts";
 import { checkImageDimensions } from "../agent/tools/learner-image-dimensions.ts";
 
@@ -176,7 +177,7 @@ export function searchBankFromChat(chatId: string, input: { topic_ids?: string[]
 
 export interface PracticeFilesDetails { practiceFiles: { folder: string; paper: string; title: string; files: { name: string; label: string }[]; mode: "print" | "ipad"; } }
 
-interface PaperQuestionInput { bank_id?: string; text?: string; marks: number; topic_ids?: string[]; solution?: string; space_lines?: number }
+interface PaperQuestionInput { bank_id?: string; text?: string; marks: number; topic_ids?: string[]; solution?: string; space_lines?: number; multiple_choice?: boolean }
 
 export async function makePaperFromChat(chatId: string, input: { title: string; mode?: "print" | "ipad"; duration_minutes: number; instructions?: string; questions: PaperQuestionInput[]; plan_item_id?: string }): Promise<{ text: string; details: PracticeFilesDetails }> {
 	const scope = requireScope(chatId);
@@ -188,7 +189,7 @@ export async function makePaperFromChat(chatId: string, input: { title: string; 
 		const solution = q.solution?.trim() || bank?.solution;
 		if (!text) throw new Error(`Question ${i + 1} needs text (or a bank_id).`);
 		if (!solution) throw new Error(`Question ${i + 1} needs a worked solution for the answer key; solve it yourself first.`);
-		return { n: i + 1, ...(bank ? { bankId: bank.id } : {}), text, marks: Math.max(1, Math.round(q.marks || bank?.marks || 5)), topicIds: (q.topic_ids ?? bank?.topicIds ?? []).map(slug), solution, ...(q.space_lines ? { space: q.space_lines } : {}) };
+		return { n: i + 1, ...(bank ? { bankId: bank.id } : {}), text, marks: Math.max(1, Math.round(q.marks || bank?.marks || 5)), topicIds: (q.topic_ids ?? bank?.topicIds ?? []).map(slug), solution, ...(q.space_lines ? { space: q.space_lines } : {}), ...(q.multiple_choice !== undefined ? { mc: q.multiple_choice } : {}) };
 	});
 	if (!questions.length) throw new Error("A paper needs at least one question.");
 	const paper: Paper = { id: shortId("paper"), title: input.title.trim() || "Practice paper", mode: input.mode ?? "print", createdAt: now(), durationMinutes: Math.max(5, Math.round(input.duration_minutes)), ...(input.instructions?.trim() ? { instructions: input.instructions.trim() } : {}), questions };
@@ -204,7 +205,11 @@ export async function makePaperFromChat(chatId: string, input: { title: string; 
 		fs.writeFileSync(path.join(dir, "answer-key.pdf"), await htmlToPdf(keyHtml(paper, scope.courseName)));
 	}
 	paper.files = { paper: "paper.pdf", key: "answer-key.pdf" };
-	if (paper.mode === "ipad") openPaperOnIpad(scope.folderId, paper, scope.courseName, latex ? await ipadImages(dir, paper, scope.courseName) : false);
+	if (paper.mode === "ipad") {
+		const sheets = latex ? await ipadImages(dir, paper, scope.courseName) : false;
+		if (sheets && sheets.length) paper.sheets = sheets;
+		openPaperOnIpad(scope.folderId, paper, scope.courseName, sheets !== false);
+	}
 	practiceStore.update(scope.folderId, (s) => {
 		s.papers.push(paper);
 		if (input.plan_item_id) { const item = s.plan.flatMap((d) => d.items).find((i) => i.id === input.plan_item_id); if (item) item.paperId = paper.id; }
@@ -217,9 +222,11 @@ export async function makePaperFromChat(chatId: string, input: { title: string; 
 }
 
 /** iPad mode: the cover and each question typeset with LaTeX, as PNGs in
- *  <paper>/ipad-pages/ (cover.png, q<n>.png). False if that failed (the pad
- *  then falls back to its own KaTeX rendering). */
-async function ipadImages(dir: string, paper: Paper, course: string): Promise<boolean> {
+ *  <paper>/ipad-pages/ (cover.png, q<n>.png), plus the MC pages
+ *  (mc<k>.png, LOCAL PATCH mc-pages), whose layouts it returns. False if
+ *  that failed (the pad then falls back to its own KaTeX rendering, one
+ *  question per page). */
+async function ipadImages(dir: string, paper: Paper, course: string): Promise<McSheet[] | false> {
 	const out = path.join(dir, "ipad-pages");
 	const tmp = path.join(os.tmpdir(), `lh-ipad-${paper.id}.pdf`);
 	try {
@@ -228,11 +235,25 @@ async function ipadImages(dir: string, paper: Paper, course: string): Promise<bo
 		if (pages.length !== paper.questions.length + 1) return false;
 		fs.mkdirSync(out, { recursive: true });
 		pages.forEach((p, i) => fs.writeFileSync(path.join(out, i === 0 ? "cover.png" : `q${paper.questions[i - 1]!.n}.png`), p.png));
-		return true;
+		return await mcSheetImages(out, paper, pages.slice(1).map((p) => p.png));
 	} catch (error) {
 		console.error("[practice] iPad page images failed:", error);
 		return false;
 	} finally { fs.rmSync(tmp, { force: true }); }
+}
+
+/** LOCAL PATCH (mc-pages): MC questions packed onto pages (mc<k>.png).
+ *  Without them (a failure) every question keeps its own page. */
+async function mcSheetImages(out: string, paper: Paper, questionPngs: Buffer[]): Promise<McSheet[]> {
+	try {
+		const images = new Map(paper.questions.map((q, i) => [q.n, { png: questionPngs[i]!, ...pngDimensions(questionPngs[i]!) }]));
+		const plans = planSheets(paper.questions.map((q) => ({ n: q.n, mc: isMultipleChoice(q), ...images.get(q.n)! })));
+		for (const plan of plans) fs.writeFileSync(path.join(out, `${plan.id}.png`), await composeSheet(plan, images));
+		return plans.map(({ id, slots }) => ({ id, slots }));
+	} catch (error) {
+		console.error("[practice] iPad MC pages failed:", error);
+		return [];
+	}
 }
 
 // ─── scans ───────────────────────────────────────────────────────────────────
@@ -289,16 +310,23 @@ async function burnMarks(bytes: Buffer, mime: string, annotations: Annotation[],
 
 /** How much of an iPad page (from the top, 0–1) holds ink or marks. */
 export function usedHeight(entry: ReturnType<typeof ipadPages>[number], annotations: Annotation[]): number {
-	const { page, question } = entry;
+	const { page } = entry;
+	// An MC page is printed top to bottom: keep all of it.
+	if (page.sheet) return 1;
 	let bottom = 0;
-	for (const s of question.strokes) if (s.page === page.pageId) bottom = Math.max(bottom, (s.y1 * page.scale) / page.height);
+	for (const s of entry.strokes) bottom = Math.max(bottom, (s.y1 * page.scale) / page.height);
 	for (const a of annotations) bottom = Math.max(bottom, a.y / 100 + (a.kind === "note" ? 0.12 : 0.04));
 	return Math.min(1, bottom + 0.05);
 }
 
 /** The marked paper: LaTeX (question on top, the marked working under it)
  *  when it is installed, else the HTML version. */
-export async function markedPdf(paper: Paper, course: string, attempt: Attempt, pages: { bytes: Buffer; mime: string; n?: number; keep?: number }[], annotations: Annotation[]): Promise<Buffer> {
+export async function markedPdf(paper: Paper, course: string, attempt: Attempt, pages: { bytes: Buffer; mime: string; n?: number; keep?: number; sheet?: string }[], annotations: Annotation[]): Promise<Buffer> {
+	// LOCAL PATCH (mc-pages): questions handed in together on an MC page.
+	const groups = [...new Set(pages.flatMap((p) => (p.sheet ? [p.sheet] : [])))].flatMap((id) => {
+		const sheet = paper.sheets?.find((x) => x.id === id);
+		return sheet ? [sheet.slots.map((sl) => sl.n)] : [];
+	});
 	if (findPdflatex()) try {
 		const files: Record<string, Buffer> = {};
 		const work = new Map<number, string[]>();
@@ -309,12 +337,22 @@ export async function markedPdf(paper: Paper, course: string, attempt: Attempt, 
 			if (p.n === undefined) scans.push(name);
 			else work.set(p.n, [...(work.get(p.n) ?? []), name]);
 		}
-		return await compileTex(markedTex(paper, course, attempt, [...work].map(([n, images]) => ({ n, images })), scans), files);
+		return await compileTex(markedTex(paper, course, attempt, [...work].map(([n, images]) => ({ n, images })), scans, groups), files);
 	} catch (e) {
 		console.warn("[practice] LaTeX marked paper failed, using HTML:", e instanceof Error ? e.message.slice(0, 300) : e);
 	}
 	const scanPages: ScanPage[] = pages.map((p) => { const d = checkImageDimensions(p.bytes, p.mime); return { dataUrl: `data:${p.mime};base64,${p.bytes.toString("base64")}`, width: d.width, height: d.height, ...(p.n !== undefined ? { n: p.n } : {}), ...(p.keep !== undefined ? { keep: p.keep } : {}) }; });
-	return htmlToPdf(markedHtml(paper, course, attempt, scanPages, annotations));
+	return htmlToPdf(markedHtml(paper, course, attempt, scanPages, annotations, groups));
+}
+
+/** "Q3 page 1", or "MC page Q1–5" for an MC page (LOCAL PATCH mc-pages). */
+function pageLabel(paper: Paper, e: ReturnType<typeof ipadPages>[number]): string {
+	// Pages added after an MC page belong to the same questions.
+	const sheet = paper.sheets?.find((x) => (e.page.sheet ? x.id === e.page.sheet : x.slots[0]?.n === e.n));
+	if (!sheet) return `Q${e.n} page ${e.index}`;
+	const ns = sheet.slots.map((sl) => sl.n);
+	const name = `MC page Q${ns[0]}${ns.length > 1 ? `–${ns.at(-1)}` : ""}`;
+	return e.page.sheet ? name : `${name}, extra page ${e.index - 1}`;
 }
 
 export async function viewScanFromChat(chatId: string, input: { path?: string; paper_id?: string; pages?: number[] }): Promise<{ text: string; images: { data: string; mimeType: string }[] }> {
@@ -331,9 +369,13 @@ export async function viewScanFromChat(chatId: string, input: { path?: string; p
 			const png = fs.readFileSync(entry.file);
 			return { data: (await withGrid(png, "image/png", (W, H) => timeOverlay(entry, handIn.timeline.startedAt, W, H))).toString("base64"), mimeType: "image/png" };
 		}));
-		const index = all.map((e, i) => `${i + 1} = Q${e.n} page ${e.index}`).join(", ");
+		const index = all.map((e, i) => `${i + 1} = ${pageLabel(paper, e)}`).join(", ");
+		const mcPages = all.flatMap((e, i) => {
+			const sheet = e.page.sheet ? paper.sheets?.find((x) => x.id === e.page.sheet) : undefined;
+			return sheet ? [`page ${i + 1}: ${sheet.slots.map((sl) => `Q${sl.n} ${Math.round((sl.top / SHEET_H) * 100)}–${Math.round((sl.bottom / SHEET_H) * 100)}%`).join(", ")}`] : [];
+		});
 		return {
-			text: `iPad hand-in for "${paper.title}" (${new Date(handIn.timeline.submittedAt).toLocaleString()}). Pages (${all.length}): ${index}. Shown: ${want.join(", ")}${all.length > want.length ? `; ask for others with pages=[…] (at most 6 per call)` : ""}.\nOn each page: blue grid = percent of width/height (use as x/y for annotations, page = the number above); orange stamps in the right margin = paper clock when the learner (re)started writing there, "(+m:ss)" = how long they had stopped before; red dashed boxes = ink they wrote and later erased.\n\nProcess timeline:\n${processSummary(paper, handIn.timeline)}`,
+			text: `iPad hand-in for "${paper.title}" (${new Date(handIn.timeline.submittedAt).toLocaleString()}). Pages (${all.length}): ${index}. Shown: ${want.join(", ")}${all.length > want.length ? `; ask for others with pages=[…] (at most 6 per call)` : ""}.\n${mcPages.length ? `MC pages: several multiple-choice questions are printed on one page and the learner wrote on it, circling their answer to each like on a real paper; read each question's answer from its band (percent down the page): ${mcPages.join("; ")}. Record a result for every question on the page; put annotations on that page.\n` : ""}On each page: blue grid = percent of width/height (use as x/y for annotations, page = the number above); orange stamps in the right margin = paper clock when the learner (re)started writing there, "(+m:ss)" = how long they had stopped before; red dashed boxes = ink they wrote and later erased.\n\nProcess timeline:\n${processSummary(paper, handIn.timeline)}`,
 			images,
 		};
 	}
@@ -377,7 +419,7 @@ export async function recordAttemptFromChat(chatId: string, input: AttemptInput)
 		const entries = ipadPages(handIn);
 		const annotations: Annotation[] = (input.annotations ?? []).filter((a) => a.page >= 1 && a.page <= entries.length).map(({ file: _f, ...a }) => a);
 		attempt.annotations = annotations;
-		const pages = entries.map((e, i) => ({ bytes: fs.readFileSync(e.file), mime: "image/png", n: e.n, keep: usedHeight(e, annotations.filter((a) => a.page === i + 1)) }));
+		const pages = entries.map((e, i) => ({ bytes: fs.readFileSync(e.file), mime: "image/png", n: e.n, keep: usedHeight(e, annotations.filter((a) => a.page === i + 1)), ...(e.page.sheet ? { sheet: e.page.sheet } : {}) }));
 		const dir = paperDir(scope.folderId, paper.id);
 		const name = `marked-${attempt.id}.pdf`;
 		fs.writeFileSync(path.join(dir, name), await markedPdf(paper, scope.courseName, attempt, pages, annotations));

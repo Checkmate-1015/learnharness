@@ -48,7 +48,13 @@ export interface PadPaper {
 	submittedAt: string | null;
 	/** The Mac typeset the cover and questions with LaTeX: GET /api/paper/image?n=cover|<n>. */
 	images: boolean;
+	/** LOCAL PATCH (mc-pages): multiple-choice questions printed several to a
+	 *  page (GET /api/paper/image?n=<id>), written on like a real paper. */
+	sheets?: PadSheet[];
 }
+/** One MC page: its questions' bands down the page (page units, PAGE_H
+ *  tall), top to bottom; writing in a band counts for that question. */
+export interface PadSheet { id: string; slots: { n: number; top: number; bottom: number }[] }
 /** Paper submission limits. */
 export const MAX_PAPER_PAGES = 60;
 export const MAX_PAPER_STROKES = 20_000;

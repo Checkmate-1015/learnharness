@@ -128,6 +128,20 @@ export interface PaperQuestion {
 	solution: string;
 	/** Working space in the printed paper, in lines (default by marks). */
 	space?: number;
+	/** LOCAL PATCH (mc-pages): a multiple-choice question, tagged by the
+	 *  tutor. Untagged questions are detected (`isMultipleChoice`). */
+	mc?: boolean;
+}
+
+/** Options written (A), (B), (C)… in order, inline or one per line, or
+ *  A. / A) at the start of lines. */
+const MC_PAREN = /\(A\)[\s\S]*?\(B\)[\s\S]*?\(C\)/;
+const MC_LINES = /(?:^|\n)\s*\**A[.)]\**\s[\s\S]*?\n\s*\**B[.)]\**\s[\s\S]*?\n\s*\**C[.)]\**\s/;
+
+/** LOCAL PATCH (mc-pages): the tutor's tag when given, else detected from
+ *  the options in the text. */
+export function isMultipleChoice(q: Pick<PaperQuestion, "text" | "mc">): boolean {
+	return q.mc ?? (MC_PAREN.test(q.text) || MC_LINES.test(q.text));
 }
 
 export interface Paper {
@@ -140,7 +154,17 @@ export interface Paper {
 	questions: PaperQuestion[];
 	/** File names inside data/practice/<folderId>/papers/<id>/. */
 	files?: { paper?: string; key?: string };
+	/** LOCAL PATCH (mc-pages): iPad mode's MC pages, each printed with
+	 *  several MC questions (ipad-pages/<id>.png). */
+	sheets?: McSheet[];
 }
+
+/** LOCAL PATCH (mc-pages): one iPad MC page. `slots` split the page height
+ *  (pad page units, SHEET_W × SHEET_H) between its questions, top to bottom:
+ *  writing inside a slot counts for that question. */
+export interface McSheet { id: string; slots: { n: number; top: number; bottom: number }[] }
+/** The iPad Scratchpad's page size in its own units (pad/ink.ts PAGE_W/H). */
+export const SHEET_W = 1000, SHEET_H = 1414;
 
 export const MISTAKE_TYPES = ["concept", "setup", "algebra", "careless", "incomplete", "time", "presentation"] as const;
 export type MistakeType = (typeof MISTAKE_TYPES)[number];

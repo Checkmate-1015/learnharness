@@ -44,6 +44,12 @@ Every change is one Undo step.
 The question card at the top of the iPad shows the teacher's question with
 its maths, tables and lists.
 
+Exam papers (0.7.0): multiple-choice questions come printed about five to a
+page, one tab per page (e.g. "Q1–5"). Write on the page and circle your
+answers as in a real exam; writing beside a question counts toward that
+question's time, and **+ Add page** gives more room (counted toward the
+question you last wrote beside). Clear keeps the printed questions.
+
 Attached pages show as thumbnails inside the answer box on the Mac (click to
 view, × to remove).
 

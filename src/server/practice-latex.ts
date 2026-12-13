@@ -279,17 +279,33 @@ export class LatexError extends Error {}
  *  each question (typeset as on the paper) with the learner's marked
  *  working directly below it and the feedback after. `images` are file
  *  names passed to compileTex; print scans have no per-question split
- *  (`scans`: whole pages after the results). */
-export function markedTex(paper: Paper, course: string, attempt: Pick<Attempt, "results" | "summary">, work: { n: number; images: string[] }[], scans: string[] = []): string {
+ *  (`scans`: whole pages after the results). `groups` (LOCAL PATCH
+ *  mc-pages): questions handed in on one MC page, which is shown once,
+ *  questions printed on it, before each of their feedback. */
+export function markedTex(paper: Paper, course: string, attempt: Pick<Attempt, "results" | "summary">, work: { n: number; images: string[] }[], scans: string[] = [], groups: number[][] = []): string {
 	const total = attempt.results.reduce((s, r) => s + r.marks, 0), max = attempt.results.reduce((s, r) => s + r.max, 0);
 	const time = (s?: number) => (s === undefined ? "---" : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`);
 	const rows = attempt.results.map((r) => `${r.n} & \\textbf{${r.marks}} / ${r.max} & ${time(r.seconds)} & ${r.mistakes.map((m) => `\\textbf{${texText(m.type)}}: ${texText(m.note)}`).join("\\newline ") || "---"} \\\\`).join("\n");
 	const img = (f: string) => String.raw`\work{${f}}`;
+	const feedbackOf = (n: number) => {
+		const r = attempt.results.find((x) => x.n === n);
+		return r ? String.raw`\par\vspace{3mm}\noindent\fcolorbox{markred}{markred!4}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\color{markred!80!black}\textbf{Q${n}: ${r.marks}/${r.max}.} ${r.mistakes.map((m) => `\\textbf{${texText(m.type)}}: ${texText(m.note)}`).join("; ")}${r.mistakes.length ? "\\par" : ""} ${mdToTex(r.feedback)}}}` : "";
+	};
 	const questions = paper.questions.map((q) => {
 		const r = attempt.results.find((x) => x.n === q.n);
 		const mine = work.find((w) => w.n === q.n)?.images ?? [];
 		const head = r ? `${r.marks} / ${r.max} marks${r.seconds !== undefined ? ` \\textperiodcentered{} ${time(r.seconds)}` : ""}` : marksLabel(q.marks);
-		const feedback = r ? String.raw`\par\vspace{3mm}\noindent\fcolorbox{markred}{markred!4}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\color{markred!80!black}\textbf{Q${q.n}: ${r.marks}/${r.max}.} ${r.mistakes.map((m) => `\\textbf{${texText(m.type)}}: ${texText(m.note)}`).join("; ")}${r.mistakes.length ? "\\par" : ""} ${mdToTex(r.feedback)}}}` : "";
+		const group = scans.length ? undefined : groups.find((g) => g.includes(q.n));
+		if (group && group[0] !== q.n) return "";
+		if (group) {
+			const got = group.reduce((s, n) => s + (attempt.results.find((x) => x.n === n)?.marks ?? 0), 0);
+			const of = group.reduce((s, n) => s + (attempt.results.find((x) => x.n === n)?.max ?? paper.questions.find((x) => x.n === n)?.marks ?? 0), 0);
+			return String.raw`\newpage
+\noindent{\large\bfseries Questions ${group[0]}${group.length > 1 ? `--${group.at(-1)}` : ""}}\quad{\color{markred}\bfseries ${got} / ${of} marks}\quad{\small\color{black!60}multiple choice, on the page}\par\nobreak\vspace{2mm}
+${mine.length ? mine.map(img).join("\n") : "{\\color{black!50}\\itshape No working handed in for these questions.}"}
+${group.map(feedbackOf).join("\n")}`;
+		}
+		const feedback = feedbackOf(q.n);
 		// Print: the working is on the scanned pages (the paper itself), so each
 		// question gets its text and feedback only.
 		if (scans.length) return String.raw`\par\vspace{5mm}

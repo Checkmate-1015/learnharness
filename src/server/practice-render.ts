@@ -168,7 +168,7 @@ export interface ScanPage { dataUrl: string; width: number; height: number; n?: 
  *  each question with its feedback.
  *  LOCAL PATCH (marked-paper-questions): this version used to show only the
  *  marked pages, so the questions went missing whenever LaTeX failed. */
-export function markedHtml(paper: Paper, course: string, attempt: Pick<Attempt, "results" | "summary">, pages: ScanPage[], annotations: Annotation[]): string {
+export function markedHtml(paper: Paper, course: string, attempt: Pick<Attempt, "results" | "summary">, pages: ScanPage[], annotations: Annotation[], groups: number[][] = []): string {
 	const total = attempt.results.reduce((s, r) => s + r.marks, 0), max = attempt.results.reduce((s, r) => s + r.max, 0);
 	const fmtTime = (s?: number) => (s === undefined ? "—" : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`);
 	// The printable area of an A4 page inside BASE_CSS's @page margins.
@@ -215,10 +215,25 @@ h2 { break-before: page; font-size: 14pt; margin: 0 0 2mm; }
 		};
 	};
 	const scans = pages.map((p, i) => ({ p, i })).filter(({ p }) => p.n === undefined);
+	const feedbackOf = (n: number) => {
+		const r = attempt.results.find((x) => x.n === n);
+		return r ? `<div class="feedback"><p><b>Q${n}: ${r.marks}/${r.max}.</b> ${r.mistakes.map((m) => `<b>${esc(m.type)}</b>: ${esc(m.note)}`).join("; ")}</p>${mdToHtml(r.feedback)}</div>` : "";
+	};
 	const questions = paper.questions.map((q) => {
 		const r = attempt.results.find((x) => x.n === q.n);
 		const head = r ? `${r.marks} / ${r.max} marks${r.seconds !== undefined ? ` · ${fmtTime(r.seconds)}` : ""}` : `${q.marks} mark${q.marks === 1 ? "" : "s"}`;
-		const feedback = r ? `<div class="feedback"><p><b>Q${q.n}: ${r.marks}/${r.max}.</b> ${r.mistakes.map((m) => `<b>${esc(m.type)}</b>: ${esc(m.note)}`).join("; ")}</p>${mdToHtml(r.feedback)}</div>` : "";
+		const feedback = feedbackOf(q.n);
+		// LOCAL PATCH (mc-pages): an MC page holds several questions, printed
+		// on it: shown once, then each one's feedback.
+		const group = scans.length ? undefined : groups.find((g) => g.includes(q.n));
+		if (group && group[0] !== q.n) return "";
+		if (group) {
+			const got = group.reduce((s, n) => s + (attempt.results.find((x) => x.n === n)?.marks ?? 0), 0);
+			const of = group.reduce((s, n) => s + (attempt.results.find((x) => x.n === n)?.max ?? paper.questions.find((x) => x.n === n)?.marks ?? 0), 0);
+			const mine = pages.map((p, i) => ({ p, i })).filter(({ p }) => p.n === q.n);
+			const work = mine.map(({ p, i }) => { const sh = sheet(p, i, p.keep); return `<div class="work" style="width:${sh.width.toFixed(2)}mm;height:${sh.shownHeight.toFixed(2)}mm">${sh.html}</div>`; }).join("");
+			return `<section class="q"><div class="qhead">Questions ${group[0]}${group.length > 1 ? `–${group.at(-1)}` : ""}<span class="got">${got} / ${of} marks</span></div>${work || `<p class="none">No working handed in for these questions.</p>`}${group.map(feedbackOf).join("")}</section>`;
+		}
 		const text = `<div class="qhead">Question ${q.n}<span class="got">${head}</span></div>${mdToHtml(q.text)}`;
 		if (scans.length) return `<section class="q">${text}${feedback}</section>`;
 		const mine = pages.map((p, i) => ({ p, i })).filter(({ p }) => p.n === q.n);
