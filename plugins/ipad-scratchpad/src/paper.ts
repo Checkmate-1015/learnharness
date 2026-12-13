@@ -3,8 +3,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { pngSize } from "./png.ts";
-import { MAX_IMAGE_SIDE, MAX_PAPER_PAGES, MAX_PAPER_STROKES, type PadPaper } from "./shared.ts";
+import { detectImage } from "./image.ts";
+import { MAX_IMAGE_SIDE, MAX_PAPER_PAGES, MAX_PAPER_STROKES, type ImageMimeType, type PadPaper } from "./shared.ts";
 
 /** Written by LearnHarness at <data>/practice/ipad-paper.json. */
 export const ACTIVE_PAPER_FILE = path.join("practice", "ipad-paper.json");
@@ -63,7 +63,7 @@ export function paperImagePath(dataDir: string | null, paper: ActivePaper | null
 export const publicPaper = ({ folderId: _f, paperId: _p, ...paper }: ActivePaper): PadPaper => paper;
 
 // ── Hand-in ──────────────────────────────────────────────────────────────────
-export interface SubmittedPage { data: string; width: number; height: number; scale: number; pageId: string }
+export interface SubmittedPage { data: string; mimeType: ImageMimeType; width: number; height: number; scale: number; pageId: string }
 export interface StrokeRecord { page: string; t0: number; t1: number; x0: number; x1: number; y0: number; y1: number; erased: boolean }
 export interface QuestionHandIn { n: number; seconds: number; firstStrokeAt: number | null; lastStrokeAt: number | null; pages: SubmittedPage[]; strokes: StrokeRecord[] }
 export interface PaperEvent { t: number; type: string; n: number | null }
@@ -84,9 +84,9 @@ export function parseHandIn(body: unknown, paper: ActivePaper): PaperHandIn {
 		if (!Number.isInteger(q?.n) || !known.has(q.n as number)) throw new Error("A hand-in answer names a question that is not on the paper.");
 		const pages = (Array.isArray(q.pages) ? q.pages : []).map((rawPage, i): SubmittedPage => {
 			const p = rawPage as Record<string, unknown>;
-			const size = typeof p?.data === "string" ? pngSize(p.data) : null;
-			if (!size || size.width > MAX_IMAGE_SIDE || size.height > MAX_IMAGE_SIDE) throw new Error(`Question ${q.n}, page ${i + 1} is not a valid page image.`);
-			return { data: p.data as string, ...size, scale: num(p.scale, 1), pageId: typeof p.pageId === "string" ? p.pageId.slice(0, 64) : String(i) };
+			const info = typeof p?.data === "string" ? detectImage(p.data) : null;
+			if (!info || info.width > MAX_IMAGE_SIDE || info.height > MAX_IMAGE_SIDE) throw new Error(`Question ${q.n}, page ${i + 1} is not a valid page image.`);
+			return { data: p.data as string, mimeType: info.mimeType, width: info.width, height: info.height, scale: num(p.scale, 1), pageId: typeof p.pageId === "string" ? p.pageId.slice(0, 64) : String(i) };
 		});
 		const strokes = (Array.isArray(q.strokes) ? q.strokes : []).map((rawStroke): StrokeRecord => {
 			const s = rawStroke as Record<string, unknown>;
@@ -100,7 +100,7 @@ export function parseHandIn(body: unknown, paper: ActivePaper): PaperHandIn {
 	});
 	if (pageCount > MAX_PAPER_PAGES) throw new Error(`At most ${MAX_PAPER_PAGES} pages per paper.`);
 	if (strokeCount > MAX_PAPER_STROKES) throw new Error("Too many strokes in one hand-in.");
-	if (!questions.some((q) => q.pages.length)) throw new Error("Write an answer first.");
+	if (!questions.some((q) => q.pages.length)) throw new Error("Write or photograph an answer first.");
 	const events = (Array.isArray(b.events) ? b.events : []).slice(0, 5000).map((raw): PaperEvent => {
 		const e = raw as Record<string, unknown>;
 		return { t: num(e?.t), type: typeof e?.type === "string" ? e.type.slice(0, 20) : "?", n: Number.isInteger(e?.n) ? e.n as number : null };
@@ -123,7 +123,8 @@ export function writeHandIn(dataDir: string, paper: ActivePaper, handIn: PaperHa
 			questions: handIn.questions.map((q) => ({
 				n: q.n, seconds: q.seconds, firstStrokeAt: q.firstStrokeAt, lastStrokeAt: q.lastStrokeAt,
 				pages: q.pages.map((p, i) => {
-					const file = `q${q.n}-p${i + 1}.png`;
+					const ext = p.mimeType === "image/jpeg" ? "jpg" : "png";
+					const file = `q${q.n}-p${i + 1}.${ext}`;
 					fs.writeFileSync(path.join(staging, file), Buffer.from(p.data, "base64"));
 					pages++;
 					return { file, pageId: p.pageId, width: p.width, height: p.height, scale: p.scale };

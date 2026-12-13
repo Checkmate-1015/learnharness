@@ -6,8 +6,9 @@ import type { PluginBackendContext } from "learnharness-plugin-api";
 import { connectionAllowed, localAddresses } from "./network.ts";
 import { currentQuestion } from "./question.ts";
 import { findDataDir, paperImagePath, parseHandIn, publicPaper, readActivePaper, writeHandIn } from "./paper.ts";
+import { detectImage } from "./image.ts";
 import { pngSize } from "./png.ts";
-export { pngSize };
+export { detectImage, pngSize };
 import { DEFAULT_PORT, MAX_IMAGE_SIDE, MAX_PAGES, type PadEvent, type PadPage, type PadState } from "./shared.ts";
 
 interface Config { token: string; port: number; lan: boolean }
@@ -18,28 +19,28 @@ const MAX_BODY_BYTES = 80 * 1024 * 1024;
 
 /** The teacher-facing note this plugin adds to every agent. */
 export const HANDWRITING_INSTRUCTIONS =
-	"Handwritten work from an iPad: the learner may attach images of their own handwriting (pages of working, derivations, proofs, " +
-	"diagrams) alongside an answer, their thinking, or a message. Read every attached page as part of that response and engage with the " +
-	"specific steps you see, saying which line or step is right or wrong. If a symbol or step is illegible, name exactly which one and ask " +
-	"instead of guessing.";
+	"Handwritten or photographed work from an iPad: the learner may attach images of their own handwriting or photos of paper working, " +
+	"derivations, proofs, diagrams, or printed material alongside an answer, their thinking, or a message. Read every attached page as " +
+	"part of that response and engage with the specific steps you see, saying which line or step is right or wrong. If a symbol or step " +
+	"is illegible, name exactly which one and ask instead of guessing.";
 
 function safeEqual(a: string, b: string): boolean {
 	const x = Buffer.from(a), y = Buffer.from(b);
 	return x.length === y.length && timingSafeEqual(x, y);
 }
 
-/** Validate an attach body into host-ready native PNG pages. */
+/** Validate an attach body into host-ready native PNG or JPEG pages. */
 export function parsePages(body: unknown): PadPage[] {
 	const pages = (body as { pages?: unknown })?.pages;
 	if (!Array.isArray(pages) || pages.length === 0) throw new Error("No pages to attach.");
 	if (pages.length > MAX_PAGES) throw new Error(`At most ${MAX_PAGES} pages per attach.`);
 	return pages.map((page, i) => {
 		const data = (page as { data?: unknown })?.data;
-		const size = typeof data === "string" ? pngSize(data) : null;
-		if (!size) throw new Error(`Page ${i + 1} is not a valid PNG image.`);
-		if (size.width < 1 || size.height < 1 || size.width > MAX_IMAGE_SIDE || size.height > MAX_IMAGE_SIDE)
+		const info = typeof data === "string" ? detectImage(data) : null;
+		if (!info) throw new Error(`Page ${i + 1} is not a valid PNG or JPEG image.`);
+		if (info.width < 1 || info.height < 1 || info.width > MAX_IMAGE_SIDE || info.height > MAX_IMAGE_SIDE)
 			throw new Error(`Page ${i + 1} is larger than ${MAX_IMAGE_SIDE} × ${MAX_IMAGE_SIDE} pixels.`);
-		return { id: randomUUID(), mimeType: "image/png", data: data as string, ...size };
+		return { id: randomUUID(), mimeType: info.mimeType, data: data as string, width: info.width, height: info.height };
 	});
 }
 

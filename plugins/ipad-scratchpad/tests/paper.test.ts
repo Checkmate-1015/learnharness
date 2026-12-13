@@ -11,6 +11,12 @@ const png = (w: number, h: number) => {
 	b.writeUInt32BE(13, 8); b.write("IHDR", 12, "ascii"); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20);
 	return b.toString("base64");
 };
+const jpeg = (w: number, h: number) => {
+	const sof = Buffer.alloc(11);
+	sof[0] = 0xff; sof[1] = 0xc0; sof.writeUInt16BE(9, 2);
+	sof[4] = 8; sof.writeUInt16BE(h, 5); sof.writeUInt16BE(w, 7); sof[9] = 3; sof[10] = 1;
+	return Buffer.concat([Buffer.from([0xff, 0xd8]), sof, Buffer.from([0xff, 0xd9])]).toString("base64");
+};
 const handoff = { version: 1, folderId: "folder_a1", paperId: "paper_x9", title: "Mock 1", course: "MATH 2024", durationMinutes: 60,
 	questions: [{ n: 1, text: "Find $x$.", marks: 4, solution: "SECRET" }, { n: 2, text: "Prove it.", marks: 6 }] };
 
@@ -40,7 +46,7 @@ describe("exam paper hand-off", () => {
 		const dir = sandbox(), paper = readActivePaper(dir)!;
 		assert.throws(() => parseHandIn({ key: "other/x", questions: [] }, paper), /no longer/);
 		assert.throws(() => parseHandIn({ key: paper.key, questions: [{ n: 7, pages: [] }] }, paper), /not on the paper/);
-		assert.throws(() => parseHandIn({ key: paper.key, questions: [{ n: 1, pages: [] }] }, paper), /Write an answer/);
+		assert.throws(() => parseHandIn({ key: paper.key, questions: [{ n: 1, pages: [] }] }, paper), /Write or photograph an answer/);
 		const handIn = parseHandIn({ key: paper.key, startedAt: 1000, events: [{ t: 1000, type: "open", n: 1 }], questions: [
 			{ n: 1, seconds: 125, firstStrokeAt: 1000, lastStrokeAt: 120000, pages: [{ data: png(1600, 800), scale: 1.6, pageId: "pg1" }],
 				strokes: [{ page: "pg1", t0: 1000, t1: 1500, x0: 10, x1: 90, y0: 20, y1: 40, erased: false }] },
@@ -57,6 +63,23 @@ describe("exam paper hand-off", () => {
 		// A second hand-in keeps the first.
 		writeHandIn(dir, paper, handIn);
 		assert.equal(fs.readdirSync(path.dirname(out)).filter((f) => f.startsWith("ipad-")).length, 1);
+	});
+	it("accepts JPEG photos alongside PNG ink pages and writes matching file extensions", () => {
+		const dir = sandbox(), paper = readActivePaper(dir)!;
+		assert.throws(() => parseHandIn({ key: paper.key, questions: [{ n: 1, pages: [{ data: jpeg(2001, 1000), scale: 1, pageId: "big" }] }] }, paper), /not a valid page image/);
+		const handIn = parseHandIn({ key: paper.key, startedAt: 1000, events: [{ t: 1000, type: "photo", n: 1 }], questions: [
+			{ n: 1, seconds: 40, firstStrokeAt: 1000, lastStrokeAt: 41000, pages: [
+				{ data: jpeg(1600, 1200), scale: 1, pageId: "photo1" },
+				{ data: png(1200, 900), scale: 1.5, pageId: "pg1" },
+			], strokes: [] },
+		] }, paper);
+		const written = writeHandIn(dir, paper, handIn);
+		assert.equal(written.pages, 2);
+		const out = path.join(dir, "practice", "folder_a1", "papers", "paper_x9", "ipad");
+		assert.ok(fs.existsSync(path.join(out, "q1-p1.jpg")));
+		assert.ok(fs.existsSync(path.join(out, "q1-p2.png")));
+		const timeline = JSON.parse(fs.readFileSync(path.join(out, "timeline.json"), "utf8"));
+		assert.deepEqual(timeline.questions[0].pages.map((p: { file: string }) => p.file), ["q1-p1.jpg", "q1-p2.png"]);
 	});
 });
 

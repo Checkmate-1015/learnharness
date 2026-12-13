@@ -111,6 +111,14 @@ describe("page uploads", () => {
 		assert.equal(detectImage(jpeg(0, 600)), null, "zero width");
 		assert.equal(detectImage(Buffer.from("GIF89a....................").toString("base64")), null);
 	});
+	it("accepts JPEG photos in parsePages, ignores spoofed mimeType, and rejects oversize or corrupt uploads", () => {
+		const [photo] = parsePages({ pages: [{ data: jpeg(1600, 1200, { exif: true }), mimeType: "image/png" }] });
+		assert.equal(photo!.mimeType, "image/jpeg");
+		assert.equal(photo!.width, 1600);
+		assert.equal(photo!.height, 1200);
+		assert.throws(() => parsePages({ pages: [{ data: jpeg(2001, 1000) }] }), /larger than 2000/);
+		assert.throws(() => parsePages({ pages: [{ data: "not-an-image" }] }), /valid PNG or JPEG/);
+	});
 });
 
 describe("submission placement", () => {
