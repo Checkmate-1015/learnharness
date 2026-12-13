@@ -287,11 +287,19 @@ async function burnMarks(bytes: Buffer, mime: string, annotations: Annotation[],
 	return Buffer.from(new Resvg(svg, { fitTo: { mode: "width", value: 1600 }, font: { loadSystemFonts: true } }).render().asPng());
 }
 
-/** How much of an iPad page (from the top, 0–1) holds ink or marks. */
+/** MIME type of an iPad hand-in page image based on its file extension. */
+export function ipadPageMime(file: string): "image/png" | "image/jpeg" {
+	return /\.jpe?g$/i.test(file) ? "image/jpeg" : "image/png";
+}
+
+/** How much of an iPad page (from the top, 0–1) holds ink or marks.
+ *  Stroke-free pages (e.g. uploaded photos) keep full height so they are never cropped. */
 export function usedHeight(entry: ReturnType<typeof ipadPages>[number], annotations: Annotation[]): number {
 	const { page, question } = entry;
+	let hasStrokes = false;
 	let bottom = 0;
-	for (const s of question.strokes) if (s.page === page.pageId) bottom = Math.max(bottom, (s.y1 * page.scale) / page.height);
+	for (const s of question.strokes) if (s.page === page.pageId) { hasStrokes = true; bottom = Math.max(bottom, (s.y1 * page.scale) / page.height); }
+	if (!hasStrokes) return 1;
 	for (const a of annotations) bottom = Math.max(bottom, a.y / 100 + (a.kind === "note" ? 0.12 : 0.04));
 	return Math.min(1, bottom + 0.05);
 }
@@ -328,8 +336,8 @@ export async function viewScanFromChat(chatId: string, input: { path?: string; p
 		const want = (input.pages?.length ? input.pages : all.map((_, i) => i + 1)).filter((i) => i >= 1 && i <= all.length).slice(0, 6);
 		const images = await Promise.all(want.map(async (i) => {
 			const entry = all[i - 1]!;
-			const png = fs.readFileSync(entry.file);
-			return { data: (await withGrid(png, "image/png", (W, H) => timeOverlay(entry, handIn.timeline.startedAt, W, H))).toString("base64"), mimeType: "image/png" };
+			const bytes = fs.readFileSync(entry.file);
+			return { data: (await withGrid(bytes, ipadPageMime(entry.file), (W, H) => timeOverlay(entry, handIn.timeline.startedAt, W, H))).toString("base64"), mimeType: "image/png" };
 		}));
 		const index = all.map((e, i) => `${i + 1} = Q${e.n} page ${e.index}`).join(", ");
 		return {
@@ -377,7 +385,7 @@ export async function recordAttemptFromChat(chatId: string, input: AttemptInput)
 		const entries = ipadPages(handIn);
 		const annotations: Annotation[] = (input.annotations ?? []).filter((a) => a.page >= 1 && a.page <= entries.length).map(({ file: _f, ...a }) => a);
 		attempt.annotations = annotations;
-		const pages = entries.map((e, i) => ({ bytes: fs.readFileSync(e.file), mime: "image/png", n: e.n, keep: usedHeight(e, annotations.filter((a) => a.page === i + 1)) }));
+		const pages = entries.map((e, i) => ({ bytes: fs.readFileSync(e.file), mime: ipadPageMime(e.file), n: e.n, keep: usedHeight(e, annotations.filter((a) => a.page === i + 1)) }));
 		const dir = paperDir(scope.folderId, paper.id);
 		const name = `marked-${attempt.id}.pdf`;
 		fs.writeFileSync(path.join(dir, name), await markedPdf(paper, scope.courseName, attempt, pages, annotations));

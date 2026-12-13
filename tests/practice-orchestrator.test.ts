@@ -115,3 +115,21 @@ it("summarises an iPad hand-in's process and stamps times on its pages", async (
 	assert.match(svg, />3:20 \(\+3:16\)</);
 	assert.match(svg, /stroke-dasharray="4 3"/);
 });
+
+it("detects JPEG/PNG MIME for iPad hand-in files and keeps full height for stroke-free photo pages", async () => {
+	const { ipadPageMime, usedHeight } = await import("../src/server/practice-bank.ts");
+	assert.equal(ipadPageMime("q1-p1.jpg"), "image/jpeg");
+	assert.equal(ipadPageMime("/tmp/q1-p1.JPEG"), "image/jpeg");
+	assert.equal(ipadPageMime("q1-p1.png"), "image/png");
+	const photoPage = { file: "q1-p1.jpg", pageId: "photo_1", width: 1600, height: 1200, scale: 1 };
+	const inkPage = { file: "q1-p2.png", pageId: "ink_1", width: 1600, height: 1600, scale: 1.6 };
+	const question = {
+		n: 1, seconds: 60, firstStrokeAt: 1000, lastStrokeAt: 2000,
+		pages: [photoPage, inkPage],
+		strokes: [{ page: "ink_1", t0: 1000, t1: 2000, x0: 10, x1: 200, y0: 50, y1: 150, erased: false }],
+	};
+	assert.equal(usedHeight({ n: 1, index: 1, file: "/x/q1-p1.jpg", page: photoPage, question }, []), 1);
+	assert.equal(usedHeight({ n: 1, index: 1, file: "/x/q1-p1.jpg", page: photoPage, question }, [{ page: 1, x: 50, y: 10, kind: "tick" }]), 1);
+	const cropped = usedHeight({ n: 1, index: 2, file: "/x/q1-p2.png", page: inkPage, question }, []);
+	assert.ok(cropped > 0.1 && cropped < 0.5, `expected stroked page to stay cropped, got ${cropped}`);
+});
