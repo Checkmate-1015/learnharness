@@ -1,7 +1,7 @@
 import { Quote } from "lucide-react";
 import { CITATION_MAX_TEXT_LENGTH, serializeCitation, serializePlanNodeComment, type ComposerCitation, type PlanNodeComment, type TutorCitation } from "@/src/core";
 import { INSERT_CITATION_EVENT, type CitationInsertedRange, type InsertCitationDetail } from "./path-input";
-import type { SelectionAction } from "./selection-toolbar";
+import { nativeSelectionAction, type SelectionAction } from "./selection-action-registry";
 
 /** A citation chip in the composer whose comment is being edited. `fresh`
  *  marks one inserted just now: Cancel removes it with the spaces it added. */
@@ -26,9 +26,9 @@ export function createCiteAction({ chatId, composer, openEditor, forward }: {
 	openEditor: (target: CitationEditTarget) => void;
 	forward?: (link: string) => void;
 }): SelectionAction {
-	return {
+	return nativeSelectionAction({
 		id: "cite",
-		label: "Cite",
+		name: "Cite",
 		ariaLabel: "Cite selection in your input",
 		icon: Quote,
 		disabledLabel: (capture) => (capture.selector.text.length > CITATION_MAX_TEXT_LENGTH ? "Shorten selection" : null),
@@ -47,7 +47,7 @@ export function createCiteAction({ chatId, composer, openEditor, forward }: {
 			root.dispatchEvent(new (View?.CustomEvent ?? CustomEvent)(INSERT_CITATION_EVENT, { detail }));
 			return true;
 		},
-	};
+	});
 }
 
 /** A click on a node of the presented plan map: put a plan-node chip in the

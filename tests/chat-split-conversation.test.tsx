@@ -147,7 +147,8 @@ async function mountChat(role: BridgeRole, messages: LhMessage[], { kind, initia
 			const url = String(input);
 			requests.push({ url, method: init?.method ?? "GET" });
 			if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
-			if (url === "/api/settings") return Response.json({ settings: null });
+			if (url === "/api/settings") return Response.json({ settings: null, dictationEngine: "deepgram" });
+			if (url === "/api/stt/token") return Response.json({ token: "fixture-token" });
 			if (url === "/api/chats/one") return Response.json({ id: "one", messages });
 			if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
 			if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });

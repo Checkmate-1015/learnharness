@@ -30,8 +30,8 @@ export function linkedomHydrationArtifacts(diff: unknown): boolean {
 }
 
 /** In-memory plugins/fetch only: never opens a real data directory or provider. */
-export async function mountPluginChrome(frontend: PluginFrontendModule, children: ReactNode, { strictMode = false, pathname = "/plugins/fixture/overview", fetch: fixtureFetch = async () => { throw new Error("No real requests in chrome fixtures"); }, prepareDom, hydrate = false, plugins = {} }: {
-	strictMode?: boolean; pathname?: string; fetch?: typeof globalThis.fetch; prepareDom?: (dom: ReturnType<typeof parseHTML>) => void | (() => void);
+export async function mountPluginChrome(frontend: PluginFrontendModule, children: ReactNode, { strictMode = false, pathname = "/plugins/fixture/overview", fetch: fixtureFetch = async () => { throw new Error("No real requests in chrome fixtures"); }, catalogFetch, prepareDom, hydrate = false, plugins = {} }: {
+	strictMode?: boolean; pathname?: string; fetch?: typeof globalThis.fetch; catalogFetch?: typeof globalThis.fetch; prepareDom?: (dom: ReturnType<typeof parseHTML>) => void | (() => void);
 	/** First render as a page load does it: server HTML, then hydration. */
 	hydrate?: boolean;
 	/** More installed plugins beside `frontend` (id "fixture"), by plugin id. */
@@ -72,7 +72,7 @@ export async function mountPluginChrome(frontend: PluginFrontendModule, children
 	const restorePreparedDom = prepareDom?.(dom);
 	const modules: Record<string, PluginFrontendModule> = { ...plugins, fixture: frontend };
 	const owner = createPluginWindowOwner({
-		fetch: async () => Response.json({ plugins: [pluginInfo(), ...Object.keys(plugins).filter(id => id !== "fixture").map(id => pluginInfo(id))], directory: "/in-memory-plugins" }),
+		fetch: catalogFetch ?? (async () => Response.json({ plugins: [pluginInfo(), ...Object.keys(plugins).filter(id => id !== "fixture").map(id => pluginInfo(id))], directory: "/in-memory-plugins" })),
 		// The asset URL names its plugin (/api/plugins/<id>/assets/...).
 		importModule: async url => modules[/^\/api\/plugins\/([^/]+)\//.exec(url)?.[1] ?? ""] ?? frontend, pathname: () => pathname, navigate() {},
 	});

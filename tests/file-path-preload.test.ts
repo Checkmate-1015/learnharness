@@ -8,6 +8,7 @@ interface PathBridge {
 	getPathForFile(file: unknown): string;
 	chooseAttachmentFolder(...args: unknown[]): Promise<string | null>;
 	wispr: Record<"available" | "start" | "stop" | "engines" | "use", (...args: unknown[]) => Promise<unknown>>;
+	expandWindow(minimumCssWidth?: number): void;
 	[key: string]: unknown;
 }
 
@@ -79,8 +80,9 @@ describe("path-only preload bridge", () => {
 		const f = fixture(() => "");
 		assert.deepEqual(Object.keys(f.bridge).sort(), [
 			"chatgpt", "checkForUpdates", "chooseAttachmentFolder", "dismissStartupMessage", "expandWindow", "getPathForFile", "getUpdateState", "getZoom",
-			"installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "openPluginWindow", "openPluginsFolder", "phone", "platform", "practiceFile", "setAppearance", "split", "subscriptions", "takeStartupMessage", "wispr",
+			"installUpdate", "onOpenSettings", "onUpdateStatus", "onZoom", "openPluginWindow", "openPluginsFolder", "phone", "platform", "practiceFile", "setAppearance", "split", "subscriptions", "takeStartupMessage", "uiPreferences", "wispr",
 		]);
+		assert.deepEqual(Object.keys(f.bridge.uiPreferences as object).sort(), ["read", "write"]);
 		assert.equal(f.bridge.platform, "darwin");
 		for (const name of ["webUtils", "ipcRenderer", "electron", "fs", "require", "readFile", "writeFile", "uploadFile", "openPath"]) {
 			assert.equal(Object.hasOwn(f.bridge, name), false, name);
@@ -93,6 +95,13 @@ describe("path-only preload bridge", () => {
 		const split = f.bridge.split as { roleSync(): string };
 		assert.equal(split.roleSync(), "conversation");
 		assert.deepEqual(f.sent, [["sync", "lh:split:role-sync"]]);
+	});
+
+	it("forwards only the optional CSS width on the existing desktop expansion channel", () => {
+		const f = fixture(() => "");
+		f.bridge.expandWindow();
+		f.bridge.expandWindow(565);
+		assert.deepEqual(f.sent, [["lh:expand-window"], ["lh:expand-window", 565]]);
 	});
 
 	it("folder picker invokes only its whitelisted mode, never forwarding renderer options", async () => {
