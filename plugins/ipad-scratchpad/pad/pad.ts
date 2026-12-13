@@ -4,19 +4,23 @@ import {
 	strokesHit, type InkColor, type InkPoint, type InkStroke, type Palette, type PenKind,
 } from "./ink.ts";
 import { markdownToHtml } from "./markdown.ts";
+import { getPhotosByIds, processPhotoFile, prunePhotos, putPhoto, rotatePhoto, type PhotoItem } from "./photo.ts";
 import { scribbleTargets } from "./scribble.ts";
 import {
 	IDENTITY, OPPOSITE, closeLoop, isIdentity, lassoSelect, mapBox, moveTransform, outlineHandles, resizeTransform, strokesBox,
 	transformPoints, transformStroke,
 	type Box, type Corner, type Transform,
 } from "./select.ts";
-import type { PadEvent, PadPaper, PadQuestion, PadState } from "../src/shared.ts";
+import { MAX_PAGES, MAX_PAPER_PAGES, type PadEvent, type PadPaper, type PadQuestion, type PadState } from "../src/shared.ts";
 
-// ── Icons (Drawing Pad's set, plus redo / settings / plus) ───────────────────
+// ── Icons (Drawing Pad's set, plus redo / settings / camera / photos) ────────
 const icon = (paths: string) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 const PEN = icon('<path d="m16 3 5 5M4 20l4-1L21 6a2.12 2.12 0 0 0-3-3L5 16z"/>');
 const ERASER = icon('<path d="m4 13 9-9a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3l-9 9H7l-3-3a3 3 0 0 1 0-4Z"/><path d="m9 8 7 7M11 20h10"/>');
 const LASSO = icon('<ellipse cx="12" cy="10" rx="9" ry="6.5" stroke-dasharray="3.2 3"/><path d="M7.5 15.5c-1.5 1.5-1.2 4 .8 5.5"/>');
+const CAMERA = icon('<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/>');
+const PHOTOS = icon('<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.5-3.5a2 2 0 0 0-2.8 0L6 21"/>');
+const ROTATE = icon('<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/>');
 const UNDO = icon('<path d="M3 10h6M3 10V4M3 10a9 9 0 1 1 2 9"/>');
 const REDO = icon('<path d="M21 10h-6M21 10V4M21 10a9 9 0 1 0-2 9"/>');
 const SLIDERS = icon('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>');
@@ -25,7 +29,8 @@ const SLIDERS = icon('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><
 type Theme = "auto" | "dark" | "light";
 interface Settings { pen: PenKind; presets: [number, number, number, number]; preset: 0 | 1 | 2 | 3; color: InkColor; smoothing: number; theme: Theme; scribble: boolean; scribbleTip?: boolean }
 interface Page { id: string; strokes: InkStroke[] }
-interface Saved { v: 1; settings: Settings; pages: { id: string; strokes: { id: string; c: InkColor; s: number; k: PenKind; p: number[] }[] }[]; lastAttach?: { attachId: string; signature: string } }
+interface Snap { pages: Page[]; photos: PhotoItem[] }
+interface Saved { v: 1; settings: Settings; pages: { id: string; strokes: { id: string; c: InkColor; s: number; k: PenKind; p: number[] }[] }[]; photoIds?: string[]; lastAttach?: { attachId: string; signature: string } }
 
 const STORE = "lhpad.v1";
 const DEFAULT_SETTINGS: Settings = { pen: "fountain", presets: [1.2, 2.2, 3.6, 5.0], preset: 1, color: "ink", smoothing: 35, theme: "auto", scribble: true };
@@ -34,7 +39,10 @@ const blankPage = (): Page => ({ id: uid(), strokes: [] });
 
 let settings: Settings = { ...DEFAULT_SETTINGS, presets: [...DEFAULT_SETTINGS.presets] as Settings["presets"] };
 let pages: Page[] = [blankPage()];
+let photos: PhotoItem[] = [];
 let lastAttach: { attachId: string; signature: string } | undefined;
+let pendingScratchPhotoIds: string[] = [];
+const pendingPaperPhotoIds = new Map<number, string[]>();
 type PackedPage = Saved["pages"][number];
 const packPages = (list: readonly Page[]): PackedPage[] => list.map((page) => ({ id: page.id, strokes: page.strokes.map((s) => ({
 	id: s.id, c: s.color, s: s.size, k: s.pen, p: s.points.flatMap((pt) => [Math.round(pt.x * 10) / 10, Math.round(pt.y * 10) / 10, Math.round(pt.p * 100) / 100]),
@@ -46,21 +54,28 @@ const unpackPages = (list: readonly PackedPage[]): Page[] => list.map((page) => 
 }) }));
 
 // ── Exam paper mode (iPad mode of the Exam Practice Orchestrator) ─────────────
-// Each question has its own pages and undo history. A question's clock starts
-// on the first pen stroke written on it, runs while it is the open question,
-// and pauses when you switch away (or the pad goes to the background). Every
-// stroke is timestamped so the marker can see how the working unfolded.
+// Each question has its own pages, photos, and undo history. A question's clock
+// starts on the first pen stroke or photo added to it, runs while it is the
+// open question, and pauses when you switch away (or the pad goes to the
+// background). Every stroke is timestamped so the marker can see how the working unfolded.
 interface StrokeLog { id: string; page: string; t0: number; t1: number; x0: number; x1: number; y0: number; y1: number }
-interface PaperQ { n: number; pages: Page[]; undo: Page[][]; redo: Page[][]; activeMs: number; runningSince: number | null; firstStrokeAt: number | null; lastStrokeAt: number | null; strokes: StrokeLog[] }
+interface PaperQ { n: number; pages: Page[]; photos: PhotoItem[]; undo: Snap[]; redo: Snap[]; activeMs: number; runningSince: number | null; firstStrokeAt: number | null; lastStrokeAt: number | null; strokes: StrokeLog[] }
 interface PaperRun { paper: PadPaper; current: number; qs: PaperQ[]; startedAt: number | null; events: { t: number; type: string; n: number | null }[] }
 const PAPER_STORE = "lhpad.paper.v1";
 let paperRun: PaperRun | null = null;
 let inPaper = false;
-let scratch: { pages: Page[]; undo: Page[][]; redo: Page[][] } | null = null;
+let scratch: { pages: Page[]; photos: PhotoItem[]; undo: Snap[]; redo: Snap[] } | null = null;
 try {
-	const saved = JSON.parse(localStorage.getItem(PAPER_STORE) ?? "null") as { v: 1; inPaper: boolean; run: Omit<PaperRun, "qs"> & { qs: (Omit<PaperQ, "pages" | "undo" | "redo"> & { pages: PackedPage[] })[] } } | null;
+	const saved = JSON.parse(localStorage.getItem(PAPER_STORE) ?? "null") as { v: 1; inPaper: boolean; run: Omit<PaperRun, "qs"> & { qs: (Omit<PaperQ, "pages" | "photos" | "undo" | "redo"> & { pages: PackedPage[]; photoIds?: string[] })[] } } | null;
 	if (saved?.v === 1 && saved.run?.paper?.key) {
-		paperRun = { ...saved.run, qs: saved.run.qs.map((q) => ({ ...q, runningSince: null, pages: unpackPages(q.pages), undo: [], redo: [] })) };
+		paperRun = {
+			...saved.run,
+			qs: saved.run.qs.map((q) => {
+				const { photoIds, ...rest } = q;
+				if (Array.isArray(photoIds) && photoIds.length) pendingPaperPhotoIds.set(q.n, photoIds.filter((id): id is string => typeof id === "string"));
+				return { ...rest, runningSince: null, pages: unpackPages(q.pages), photos: [], undo: [], redo: [] };
+			}),
+		};
 		inPaper = saved.inPaper === true;
 	}
 } catch { /* no paper in progress */ }
@@ -72,41 +87,76 @@ try {
 		if (settings.presets.length < 4) settings.presets = [...settings.presets, ...DEFAULT_SETTINGS.presets.slice(settings.presets.length)] as Settings["presets"];
 		const loaded = unpackPages(saved.pages);
 		if (loaded.length) pages = loaded;
+		if (Array.isArray(saved.photoIds)) pendingScratchPhotoIds = saved.photoIds.filter((id): id is string => typeof id === "string");
 		lastAttach = saved.lastAttach;
 	}
 } catch { /* start fresh */ }
-let saveTimer: number | undefined;
-function save(): void {
-	clearTimeout(saveTimer);
-	saveTimer = window.setTimeout(() => {
-		const data: Saved = { v: 1, settings, lastAttach, pages: packPages(inPaper ? (scratch?.pages ?? [blankPage()]) : pages) };
-		try {
-			localStorage.setItem(STORE, JSON.stringify(data));
-			if (!paperRun) localStorage.removeItem(PAPER_STORE);
-			else {
-				const qs = paperRun.qs.map((q, i) => {
-					const live = inPaper && i === paperRun!.current ? pages : q.pages;
-					const { undo: _u, redo: _r, ...rest } = q;
-					return { ...rest, activeMs: paperElapsed(q), runningSince: null, pages: packPages(live) };
-				});
-				localStorage.setItem(PAPER_STORE, JSON.stringify({ v: 1, inPaper, run: { ...paperRun, qs } }));
-			}
+
+const uniqueIds = (ids: readonly string[]) => [...new Set(ids)];
+function referencedPhotoIds(): Set<string> {
+	const keep = new Set<string>(pendingScratchPhotoIds);
+	for (const p of photos) keep.add(p.id);
+	if (scratch) {
+		for (const p of scratch.photos) keep.add(p.id);
+		for (const s of [...scratch.undo, ...scratch.redo]) for (const p of s.photos) keep.add(p.id);
+	}
+	for (const s of [...undoStack, ...redoStack]) for (const p of s.photos) keep.add(p.id);
+	for (const ids of pendingPaperPhotoIds.values()) for (const id of ids) keep.add(id);
+	if (paperRun) {
+		for (const q of paperRun.qs) {
+			for (const p of q.photos) keep.add(p.id);
+			for (const s of [...q.undo, ...q.redo]) for (const p of s.photos) keep.add(p.id);
 		}
-		catch { toast("This iPad's browser storage is full; your pages are only kept until the tab closes.", true); }
-	}, 400);
+	}
+	return keep;
 }
 
-// ── Undo/redo: snapshots of the page list (strokes are immutable) ────────────
-let undoStack: Page[][] = [], redoStack: Page[][] = [];
-const snapshot = () => pages.map((page) => ({ id: page.id, strokes: [...page.strokes] }));
-function commit(next: Page[]): void {
-	undoStack.push(snapshot()); if (undoStack.length > 200) undoStack.shift();
-	redoStack = []; pages = next; afterEdit();
+let saveTimer: number | undefined;
+function flushSave(): void {
+	clearTimeout(saveTimer);
+	saveTimer = undefined;
+	const liveScratchPhotos = inPaper ? (scratch?.photos ?? []) : photos;
+	const scratchPhotoIds = uniqueIds([...pendingScratchPhotoIds, ...liveScratchPhotos.map((p) => p.id)]);
+	const data: Saved = {
+		v: 1, settings, lastAttach,
+		pages: packPages(inPaper ? (scratch?.pages ?? [blankPage()]) : pages),
+		...(scratchPhotoIds.length ? { photoIds: scratchPhotoIds } : {}),
+	};
+	try {
+		localStorage.setItem(STORE, JSON.stringify(data));
+		if (!paperRun) localStorage.removeItem(PAPER_STORE);
+		else {
+			const qs = paperRun.qs.map((q, i) => {
+				const livePages = inPaper && i === paperRun!.current ? pages : q.pages;
+				const livePhotos = inPaper && i === paperRun!.current ? photos : q.photos;
+				const qPhotoIds = uniqueIds([...(pendingPaperPhotoIds.get(q.n) ?? []), ...livePhotos.map((p) => p.id)]);
+				const { undo: _u, redo: _r, photos: _p, ...rest } = q;
+				return { ...rest, activeMs: paperElapsed(q), runningSince: null, pages: packPages(livePages), ...(qPhotoIds.length ? { photoIds: qPhotoIds } : {}) };
+			});
+			localStorage.setItem(PAPER_STORE, JSON.stringify({ v: 1, inPaper, run: { ...paperRun, qs } }));
+		}
+	}
+	catch { toast("This iPad's browser storage is full; your pages are only kept until the tab closes.", true); }
 }
-function undo(): void { const prev = undoStack.pop(); if (!prev) return; clearSelection(); redoStack.push(snapshot()); pages = prev; afterEdit(); paperEvent("undo"); }
-function redo(): void { const next = redoStack.pop(); if (!next) return; clearSelection(); undoStack.push(snapshot()); pages = next; afterEdit(); paperEvent("redo"); }
-const signature = () => pages.map((page) => page.strokes.map((s) => s.id).join(",")).join("|");
+function save(immediate = false): void {
+	if (immediate) { flushSave(); return; }
+	clearTimeout(saveTimer);
+	saveTimer = window.setTimeout(flushSave, 400);
+}
+
+// ── Undo/redo: snapshots of pages & photos (strokes and photos are immutable) ─
+let undoStack: Snap[] = [], redoStack: Snap[] = [];
+const clonePages = (): Page[] => pages.map((page) => ({ id: page.id, strokes: [...page.strokes] }));
+const snapshot = (): Snap => ({ pages: clonePages(), photos: [...photos] });
+function commit(nextPages: Page[], nextPhotos: PhotoItem[] = photos, immediateSave = false): void {
+	undoStack.push(snapshot()); if (undoStack.length > 200) undoStack.shift();
+	redoStack = []; pages = nextPages; photos = nextPhotos; afterEdit(immediateSave);
+}
+function undo(): void { const prev = undoStack.pop(); if (!prev) return; clearSelection(); redoStack.push(snapshot()); pages = prev.pages; photos = prev.photos; afterEdit(true); paperEvent("undo"); }
+function redo(): void { const next = redoStack.pop(); if (!next) return; clearSelection(); undoStack.push(snapshot()); pages = next.pages; photos = next.photos; afterEdit(true); paperEvent("redo"); }
+const signature = () => `${pages.map((page) => page.strokes.map((s) => s.id).join(",")).join("|")}#${photos.map((p) => p.id).join(",")}`;
 const hasInk = () => pages.some((page) => page.strokes.length > 0);
+const hasContent = () => hasInk() || photos.length > 0;
 
 // ── DOM ───────────────────────────────────────────────────────────────────────
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text?: string): HTMLElementTagNameMap[K] => {
@@ -119,15 +169,19 @@ const actions = el("div", "pad-actions");
 bar.append(tools, actions);
 const scroller = el("main", "pad-scroller");
 const questionCard = el("section", "pad-question");
+const photoStrip = el("section", "pad-photos"); photoStrip.hidden = true; photoStrip.setAttribute("aria-label", "Attached photos");
 const pageList = el("div", "pad-pages");
 const addPageButton = el("button", "pad-btn pad-add-page", "+ Add page");
 const nextQuestionButton = el("button", "pad-btn pad-next-q"); nextQuestionButton.type = "button"; nextQuestionButton.hidden = true;
 const coverView = el("section", "pad-cover"); coverView.hidden = true;
-scroller.append(coverView, questionCard, pageList, addPageButton, nextQuestionButton);
+scroller.append(coverView, questionCard, photoStrip, pageList, addPageButton, nextQuestionButton);
 const paperBar = el("nav", "pad-paper-bar"); paperBar.hidden = true; paperBar.setAttribute("aria-label", "Exam paper");
 const toastBox = el("div", "pad-toast"); toastBox.setAttribute("role", "status");
 const panel = el("div", "pad-panel"); panel.hidden = true;
-app.append(bar, paperBar, scroller, panel, toastBox);
+const lightbox = el("div", "pad-lightbox"); lightbox.hidden = true; lightbox.setAttribute("role", "dialog"); lightbox.setAttribute("aria-modal", "true"); lightbox.setAttribute("aria-label", "Photo preview");
+const cameraInput = el("input"); cameraInput.type = "file"; cameraInput.accept = "image/*"; cameraInput.setAttribute("capture", "environment"); cameraInput.hidden = true;
+const libraryInput = el("input"); libraryInput.type = "file"; libraryInput.accept = "image/*"; libraryInput.multiple = true; libraryInput.hidden = true;
+app.append(bar, paperBar, scroller, panel, lightbox, toastBox, cameraInput, libraryInput);
 
 function iconButton(label: string, svg: string, onClick: () => void): HTMLButtonElement {
 	const b = el("button", "pad-btn pad-icon"); b.type = "button"; b.title = label; b.setAttribute("aria-label", label);
@@ -154,16 +208,22 @@ const colorBtn = el("button", "pad-btn pad-color"); colorBtn.type = "button"; co
 const colorSwatch = el("span", "pad-swatch"); colorBtn.append(colorSwatch);
 colorBtn.addEventListener("click", () => togglePanel());
 const settingsBtn = iconButton("Pen settings", SLIDERS, () => togglePanel());
+const cameraBtn = iconButton("Take photo", CAMERA, () => { panel.hidden = true; cameraInput.click(); });
+const libraryBtn = iconButton("Choose photos", PHOTOS, () => { panel.hidden = true; libraryInput.click(); });
 const undoBtn = iconButton("Undo", UNDO, undo);
 const redoBtn = iconButton("Redo", REDO, redo);
 const clearBtn = textButton("Clear", () => {
-	if (!hasInk()) return;
-	if (!confirm("Clear all pages? You can undo this.")) return;
+	if (!hasContent()) return;
+	const msg = hasInk() && photos.length ? "Clear all pages and photos? You can undo this."
+		: photos.length ? "Clear all photos? You can undo this."
+		: "Clear all pages? You can undo this.";
+	if (!confirm(msg)) return;
 	clearSelection();
-	commit([blankPage()]);
+	closeLightbox();
+	commit([blankPage()], [], true);
 });
 const sep = () => el("span", "pad-sep");
-tools.append(penBtn, eraserBtn, lassoBtn, sep(), ...presetButtons, colorBtn, settingsBtn, sep(), undoBtn, redoBtn, clearBtn);
+tools.append(penBtn, eraserBtn, lassoBtn, sep(), ...presetButtons, colorBtn, settingsBtn, sep(), cameraBtn, libraryBtn, sep(), undoBtn, redoBtn, clearBtn);
 
 const statusDot = el("span", "pad-status-dot");
 const statusText = el("span", "pad-status-text", "Connecting…");
@@ -187,6 +247,8 @@ applyTheme();
 lightQuery.addEventListener("change", () => { applyTheme(); renderTools(); renderPanel(); repaintAll(); });
 
 const currentSize = () => settings.presets[settings.preset];
+let photoBusy = false;
+const onPaperCover = () => !!(inPaper && paperRun && !paperRun.startedAt);
 function renderTools(): void {
 	penBtn.classList.toggle("is-active", tool === "pen");
 	eraserBtn.classList.toggle("is-active", tool === "eraser");
@@ -198,7 +260,10 @@ function renderTools(): void {
 		d.style.width = d.style.height = `${size}px`; d.style.background = palette()[settings.color];
 	});
 	colorSwatch.style.background = palette()[settings.color];
-	undoBtn.disabled = undoStack.length === 0; redoBtn.disabled = redoStack.length === 0; clearBtn.disabled = !hasInk();
+	const cover = onPaperCover();
+	cameraBtn.hidden = libraryBtn.hidden = cover;
+	cameraBtn.disabled = libraryBtn.disabled = photoBusy || cover;
+	undoBtn.disabled = undoStack.length === 0; redoBtn.disabled = redoStack.length === 0; clearBtn.disabled = !hasContent();
 }
 
 // ── Pen settings panel (GoodNotes-style) ──────────────────────────────────────
@@ -325,15 +390,180 @@ function rebuildPages(): void {
 	layout();
 }
 function repaintAll(): void { for (const view of views) paintPage(view.g, view.page.strokes, palette(), PAGE_W, PAGE_H); }
-function afterEdit(): void {
+function afterEdit(immediateSave = false): void {
 	if (pages.length === 0) pages = [blankPage()];
-	rebuildPages(); renderTools(); save(); renderAttachState();
+	rebuildPages(); renderPhotos(); renderTools(); save(immediateSave); renderAttachState();
 }
 addPageButton.addEventListener("click", () => {
-	commit([...snapshot(), blankPage()]);
+	commit([...clonePages(), blankPage()]);
 	requestAnimationFrame(() => views.at(-1)?.wrap.scrollIntoView({ behavior: "smooth", block: "start" }));
 });
 new ResizeObserver(() => layout()).observe(pageList);
+
+// ── Photos strip, lightbox, capture & rotate ──────────────────────────────────
+let lightboxPhotoId: string | null = null;
+function closeLightbox(): void {
+	if (!lightboxPhotoId && lightbox.hidden) return;
+	lightboxPhotoId = null;
+	lightbox.hidden = true;
+	lightbox.replaceChildren();
+}
+function renderLightbox(): void {
+	if (!lightboxPhotoId) { closeLightbox(); return; }
+	const index = photos.findIndex((p) => p.id === lightboxPhotoId);
+	if (index < 0) { closeLightbox(); return; }
+	const item = photos[index]!;
+	lightbox.replaceChildren();
+	const sheet = el("div", "pad-lightbox-sheet");
+	const head = el("div", "pad-lightbox-head");
+	head.append(el("span", "pad-lightbox-title", `Photo ${index + 1} of ${photos.length}`));
+	const controls = el("div", "pad-lightbox-controls");
+	const rot = iconButton("Rotate 90° clockwise", ROTATE, () => void handleRotatePhoto(item.id));
+	rot.disabled = photoBusy;
+	const del = textButton("Remove", () => removePhotoById(item.id), "pad-outline");
+	const close = textButton("Done", () => closeLightbox(), "pad-primary");
+	controls.append(rot, del, close);
+	head.append(controls);
+	const body = el("div", "pad-lightbox-body");
+	const img = document.createElement("img");
+	img.alt = `Photo ${index + 1}`;
+	img.src = `data:${item.mimeType};base64,${item.data}`;
+	body.append(img);
+	sheet.append(head, body);
+	lightbox.append(sheet);
+	lightbox.hidden = false;
+}
+lightbox.addEventListener("click", (e) => { if (e.target === lightbox) closeLightbox(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !lightbox.hidden) closeLightbox(); });
+
+function renderPhotos(): void {
+	if (onPaperCover() || photos.length === 0) {
+		photoStrip.hidden = true;
+		photoStrip.replaceChildren();
+		if (lightboxPhotoId) closeLightbox();
+		return;
+	}
+	photoStrip.hidden = false;
+	photoStrip.replaceChildren();
+	const head = el("div", "pad-photos-head");
+	head.append(el("span", "pad-photos-label", photos.length === 1 ? "Photo (1)" : `Photos (${photos.length})`));
+	const grid = el("div", "pad-photos-grid");
+	photos.forEach((item, index) => {
+		const card = el("div", "pad-photo-card");
+		const thumbBtn = el("button", "pad-photo-thumb"); thumbBtn.type = "button";
+		thumbBtn.title = `View photo ${index + 1}`; thumbBtn.setAttribute("aria-label", `View photo ${index + 1}`);
+		const img = document.createElement("img");
+		img.alt = `Photo ${index + 1}`; img.decoding = "async";
+		img.src = `data:${item.mimeType};base64,${item.data}`;
+		thumbBtn.append(img);
+		thumbBtn.addEventListener("click", () => { lightboxPhotoId = item.id; renderLightbox(); });
+		const actionsRow = el("div", "pad-photo-actions");
+		const rotBtn = iconButton(`Rotate photo ${index + 1} clockwise`, ROTATE, () => void handleRotatePhoto(item.id));
+		rotBtn.classList.add("pad-photo-action"); rotBtn.disabled = photoBusy;
+		const rmBtn = el("button", "pad-btn pad-photo-action", "×"); rmBtn.type = "button";
+		rmBtn.title = `Remove photo ${index + 1}`; rmBtn.setAttribute("aria-label", `Remove photo ${index + 1}`);
+		rmBtn.addEventListener("click", () => removePhotoById(item.id));
+		actionsRow.append(rotBtn, rmBtn);
+		card.append(thumbBtn, actionsRow);
+		grid.append(card);
+	});
+	photoStrip.append(head, grid);
+	if (lightboxPhotoId) renderLightbox();
+}
+
+function removePhotoById(id: string): void {
+	const next = photos.filter((p) => p.id !== id);
+	if (next.length === photos.length) return;
+	if (lightboxPhotoId === id) closeLightbox();
+	commit(clonePages(), next, true);
+}
+
+async function handleRotatePhoto(id: string): Promise<void> {
+	if (photoBusy) return;
+	const index = photos.findIndex((p) => p.id === id);
+	if (index < 0) return;
+	const current = photos[index]!;
+	photoBusy = true; renderTools(); renderPhotos();
+	try {
+		const rotated = await rotatePhoto(current, uid);
+		await putPhoto(rotated);
+		const liveIdx = photos.findIndex((p) => p.id === id);
+		if (liveIdx < 0) return;
+		const next = photos.map((p, i) => (i === liveIdx ? rotated : p));
+		if (lightboxPhotoId === id) lightboxPhotoId = rotated.id;
+		commit(clonePages(), next, true);
+	} catch (error) {
+		toast(error instanceof Error ? error.message : "Could not rotate that photo.", true);
+	} finally {
+		photoBusy = false; renderTools(); renderPhotos();
+	}
+}
+
+async function handleSelectedFiles(fileList: FileList | null): Promise<void> {
+	const files = fileList ? Array.from(fileList) : [];
+	if (!files.length || onPaperCover()) return;
+	if (photoBusy) { toast("Still adding the previous photo…"); return; }
+	await hydrationPromise;
+	if (onPaperCover()) return;
+	const limit = inPaper ? MAX_PAPER_PAGES : MAX_PAGES;
+	const currentTotal = inPaper && paperRun
+		? paperRun.qs.reduce((sum, q, i) => sum + (i === paperRun!.current ? photos : q.photos).length, 0)
+		: photos.length;
+	const remaining = Math.max(0, limit - currentTotal);
+	if (remaining === 0) {
+		toast(inPaper ? `Limit of ${MAX_PAPER_PAGES} photos across this paper reached.` : `Limit of ${MAX_PAGES} photos per attach reached.`, true);
+		return;
+	}
+	const chosen = files.slice(0, remaining);
+	const skipped = files.length - chosen.length;
+	const targetInPaper = inPaper, targetPaperKey = paperRun?.paper.key ?? null, targetQ = inPaper && paperRun ? paperRun.current : -1;
+	photoBusy = true; renderTools();
+	toast(chosen.length === 1 ? "Adding photo…" : `Adding ${chosen.length} photos…`);
+	try {
+		const added: PhotoItem[] = [];
+		let failed = 0;
+		for (const file of chosen) {
+			try {
+				const item = await processPhotoFile(file, uid);
+				await putPhoto(item);
+				added.push(item);
+			} catch { failed++; }
+		}
+		if (!added.length) {
+			toast("Could not read that photo.", true);
+			return;
+		}
+		const sameTarget = inPaper === targetInPaper && (!targetInPaper || (paperRun?.paper.key === targetPaperKey && paperRun?.current === targetQ));
+		if (sameTarget) {
+			commit(clonePages(), [...photos, ...added], true);
+			if (inPaper && paperRun?.startedAt) paperPhotoAdded();
+		} else if (!targetInPaper && scratch) {
+			scratch.photos = [...scratch.photos, ...added];
+			save(true);
+		} else if (targetInPaper && paperRun && paperRun.paper.key === targetPaperKey && paperRun.qs[targetQ]) {
+			const q = paperRun.qs[targetQ]!;
+			q.photos = [...q.photos, ...added];
+			const now = Date.now();
+			if (!q.firstStrokeAt) q.firstStrokeAt = now;
+			q.lastStrokeAt = now;
+			save(true);
+		}
+		const parts = [`Added ${added.length} photo${added.length === 1 ? "" : "s"}.`];
+		if (skipped) parts.push(`Skipped ${skipped} over the ${limit}-item limit.`);
+		if (failed) parts.push(`${failed} could not be read.`);
+		toast(parts.join(" "), failed > 0);
+	} finally {
+		photoBusy = false; renderTools(); renderPhotos();
+	}
+}
+cameraInput.addEventListener("change", () => {
+	const files = cameraInput.files;
+	void handleSelectedFiles(files).finally(() => { cameraInput.value = ""; });
+});
+libraryInput.addEventListener("change", () => {
+	const files = libraryInput.files;
+	void handleSelectedFiles(files).finally(() => { libraryInput.value = ""; });
+});
 
 // Wet ink: the stroke being written lives on one overlay canvas and is redrawn
 // whole on every Pencil sample (clean curves, no seams); on lift it is painted
@@ -358,7 +588,7 @@ function wetEnd(): void { if (wetBox) wetG.clearRect(wetBox.x, wetBox.y, wetBox.
 function commitStroke(view: View, finished: InkStroke): void {
 	undoStack.push(snapshot()); if (undoStack.length > 200) undoStack.shift();
 	redoStack = [];
-	pages = snapshot().map((p) => (p.id === view.page.id ? { ...p, strokes: [...p.strokes, finished] } : p));
+	pages = clonePages().map((p) => (p.id === view.page.id ? { ...p, strokes: [...p.strokes, finished] } : p));
 	for (const v of views) v.page = pages.find((p) => p.id === v.page.id) ?? v.page;
 	paintStroke(view.g, finished, palette());
 	wetEnd();
@@ -368,7 +598,7 @@ function commitStroke(view: View, finished: InkStroke): void {
 /** A scribble over ink: erase what it covers (one undo step), and drop the scribble. */
 function scribbleOut(view: View, ids: readonly string[]): void {
 	wetEnd();
-	commit(snapshot().map((p) => (p.id === view.page.id ? { ...p, strokes: p.strokes.filter((s) => !ids.includes(s.id)) } : p)));
+	commit(clonePages().map((p) => (p.id === view.page.id ? { ...p, strokes: p.strokes.filter((s) => !ids.includes(s.id)) } : p)));
 	if (!settings.scribbleTip) {
 		settings.scribbleTip = true; save();
 		toast("Scribbled out. Undo brings it back; you can turn this off in pen settings.");
@@ -459,7 +689,7 @@ function clearSelection(): void { if (selection || selLayer.isConnected) { selec
 
 /** The page list with the selection's page rebuilt by `edit`. */
 function editSelectedPage(view: View, edit: (strokes: InkStroke[]) => InkStroke[]): Page[] {
-	return snapshot().map((p) => (p.id === view.page.id ? { ...p, strokes: edit(p.strokes) } : p));
+	return clonePages().map((p) => (p.id === view.page.id ? { ...p, strokes: edit(p.strokes) } : p));
 }
 /** Replace each selected stroke via `make` (new ids), keep it selected, one undo step. */
 function rewriteSelection(make: (stroke: InkStroke) => InkStroke, outline?: Pt[]): void {
@@ -602,7 +832,7 @@ function attachInput(view: View): void {
 		if ([...event.touches].some((t) => (t as Touch & { touchType?: string }).touchType === "stylus")) event.preventDefault();
 	}, { passive: false });
 	let pointer: number | undefined, stroke: InkStroke | undefined, input: InkInput | undefined, strokeT0 = 0;
-	let erasing: { before: Page[]; changed: boolean } | undefined;
+	let erasing: { before: Snap; changed: boolean } | undefined;
 	let lasso: InkPoint[] | undefined;
 	// A finger tap on the page (not a scroll) drops the selection, as in GoodNotes.
 	let tap: { id: number; x: number; y: number } | undefined;
@@ -635,7 +865,7 @@ function attachInput(view: View): void {
 		if (tool === "eraser" || (e.buttons & 32) !== 0) {
 			erasing = { before: snapshot(), changed: false };
 			// Work on a fresh copy so the snapshot stays intact.
-			pages = snapshot(); view.page = pages.find((p) => p.id === view.page.id)!;
+			pages = clonePages(); view.page = pages.find((p) => p.id === view.page.id)!;
 			eraseAt(pt);
 			return;
 		}
@@ -671,7 +901,7 @@ function attachInput(view: View): void {
 		if (erasing) {
 			const { before, changed } = erasing; erasing = undefined;
 			if (changed) { undoStack.push(before); if (undoStack.length > 200) undoStack.shift(); redoStack = []; afterEdit(); paperEvent("erase"); }
-			else pages = before;
+			else { pages = before.pages; photos = before.photos; }
 			return;
 		}
 		if (lasso) {
@@ -764,29 +994,47 @@ function paperStroke(view: View, stroke: InkStroke, t0: number): void {
 	q.lastStrokeAt = now;
 	q.strokes.push({ id: stroke.id, page: view.page.id, t0, t1: now, x0: Math.round(box.x), x1: Math.round(box.x + box.w), y0: Math.round(box.y), y1: Math.round(box.y + box.h) });
 }
-const stashOpen = (q: PaperQ) => { q.pages = pages; q.undo = undoStack; q.redo = redoStack; };
-const loadPages = (from: { pages: Page[]; undo: Page[][]; redo: Page[][] }) => {
-	pages = from.pages.length ? from.pages : [blankPage()]; undoStack = from.undo; redoStack = from.redo;
+/** A photo was added to the open exam question: mark it started and active. */
+function paperPhotoAdded(): void {
+	const q = openQ();
+	if (!q || !paperRun?.startedAt) return;
+	const now = Date.now();
+	if (!q.firstStrokeAt) { q.firstStrokeAt = now; paperEvent("start"); }
+	q.lastStrokeAt = now;
+	if (!q.runningSince && document.visibilityState === "visible") q.runningSince = now;
+	paperEvent("photo");
+	save(true);
+	renderPaperBar();
+}
+const stashOpen = (q: PaperQ) => { q.pages = pages; q.photos = photos; q.undo = undoStack; q.redo = redoStack; };
+const loadPages = (from: { pages: Page[]; photos: PhotoItem[]; undo: Snap[]; redo: Snap[] }) => {
+	pages = from.pages.length ? from.pages : [blankPage()]; photos = from.photos; undoStack = from.undo; redoStack = from.redo;
 };
 const freshRun = (paper: PadPaper): PaperRun => ({
 	paper, current: 0, startedAt: null, events: [],
-	qs: paper.questions.map((q) => ({ n: q.n, pages: [blankPage()], undo: [], redo: [], activeMs: 0, runningSince: null, firstStrokeAt: null, lastStrokeAt: null, strokes: [] })),
+	qs: paper.questions.map((q) => ({ n: q.n, pages: [blankPage()], photos: [], undo: [], redo: [], activeMs: 0, runningSince: null, firstStrokeAt: null, lastStrokeAt: null, strokes: [] })),
 });
-const runHasInk = (run: PaperRun) => run.qs.some((q, i) => (inPaper && i === run.current ? pages : q.pages).some((p) => p.strokes.length));
+const runHasContent = (run: PaperRun) => run.qs.some((q, i) => {
+	const livePages = inPaper && i === run.current ? pages : q.pages;
+	const livePhotos = inPaper && i === run.current ? photos : q.photos;
+	return livePages.some((p) => p.strokes.length) || livePhotos.length > 0;
+});
 function afterPaperSwitch(): void {
-	rebuildPages(); renderTools(); save(); renderAttachState(); renderQuestionArea(); renderPaperBar();
+	closeLightbox();
+	rebuildPages(); renderPhotos(); renderTools(); save(true); renderAttachState(); renderQuestionArea(); renderPaperBar();
 	scroller.scrollTo({ top: 0 });
 }
 /** Open the paper (resuming it if it is the one already in progress). */
 function enterPaper(paper: PadPaper): void {
 	if (!paperRun || paperRun.paper.key !== paper.key) {
-		if (paperRun && paperRun.paper.key !== paper.key && runHasInk(paperRun) && !confirm(`Start "${paper.title}"? Your answers to "${paperRun.paper.title}" were never handed in and will be dropped.`)) return;
+		if (paperRun && paperRun.paper.key !== paper.key && runHasContent(paperRun) && !confirm(`Start "${paper.title}"? Your answers to "${paperRun.paper.title}" were never handed in and will be dropped.`)) return;
 		if (inPaper) leavePaper();
+		pendingPaperPhotoIds.clear();
 		paperRun = freshRun(paper);
 	}
 	if (inPaper) return;
 	clearSelection();
-	scratch = { pages, undo: undoStack, redo: redoStack };
+	scratch = { pages, photos, undo: undoStack, redo: redoStack };
 	inPaper = true;
 	const q = openQ()!;
 	loadPages(q); resumeQ(q); paperEvent("open");
@@ -799,7 +1047,7 @@ function leavePaper(): void {
 	const q = openQ()!;
 	paperEvent("leave"); pauseQ(q); stashOpen(q);
 	inPaper = false;
-	loadPages(scratch ?? { pages: [blankPage()], undo: [], redo: [] }); scratch = null;
+	loadPages(scratch ?? { pages: [blankPage()], photos: [], undo: [], redo: [] }); scratch = null;
 	afterPaperSwitch();
 }
 function goToQuestion(index: number): void {
@@ -814,9 +1062,10 @@ function goToQuestion(index: number): void {
 }
 nextQuestionButton.addEventListener("click", () => { if (paperRun) goToQuestion(paperRun.current + 1); });
 document.addEventListener("visibilitychange", () => {
+	if (document.visibilityState === "hidden") save(true);
 	const q = openQ();
 	if (!q) return;
-	if (document.visibilityState === "hidden") { paperEvent("hidden"); pauseQ(q); save(); }
+	if (document.visibilityState === "hidden") { paperEvent("hidden"); pauseQ(q); save(true); }
 	else { resumeQ(q); paperEvent("visible"); }
 });
 
@@ -930,9 +1179,11 @@ function startPaper(): void {
 	afterPaperSwitch();
 }
 function renderQuestionArea(): void {
-	const onCover = !!(inPaper && paperRun && !paperRun.startedAt);
+	const onCover = onPaperCover();
 	coverView.hidden = !onCover;
 	pageList.hidden = addPageButton.hidden = onCover;
+	renderPhotos();
+	renderTools();
 	if (onCover) { questionCard.hidden = true; renderCover(paperRun!); return; }
 	if (inPaper && paperRun) renderPaperQuestion(paperRun);
 	else renderQuestion(server?.question ?? null, !!server?.laptop.online);
@@ -953,17 +1204,28 @@ async function exportAnswerPage(page: Page): Promise<{ data: string; width: numb
 }
 async function handInPaper(): Promise<void> {
 	if (busy || !inPaper || !paperRun) return;
+	await hydrationPromise;
+	if (busy || !inPaper || !paperRun) return;
 	const run = paperRun, open = openQ()!;
 	stashOpen(open);
-	if (!runHasInk(run)) { toast("Write an answer first.", true); return; }
-	const lines = run.qs.map((q) => `Q${q.n}: ${q.firstStrokeAt ? clock(paperElapsed(q)) : "not attempted"}`);
+	if (!runHasContent(run)) { toast("Write or add a photo first.", true); return; }
+	const totalItems = run.qs.reduce((sum, q) => sum + q.photos.length + q.pages.filter((p) => p.strokes.length > 0).length, 0);
+	if (totalItems > MAX_PAPER_PAGES) { toast(`At most ${MAX_PAPER_PAGES} pages and photos per paper.`, true); return; }
+	const lines = run.qs.map((q) => {
+		const attempted = !!q.firstStrokeAt || q.photos.length > 0;
+		const statusLabel = !attempted ? "not attempted"
+			: q.firstStrokeAt ? clock(paperElapsed(q))
+			: `${q.photos.length} photo${q.photos.length === 1 ? "" : "s"}`;
+		return `Q${q.n}: ${statusLabel}`;
+	});
 	if (!confirm(`Hand in "${run.paper.title}"?\n\n${lines.join("\n")}`)) return;
 	busy = true; renderAttachState(); toast("Handing in…");
 	pauseQ(open); paperEvent("hand-in");
 	try {
 		const questions = [];
 		for (const q of run.qs) {
-			const exported = [];
+			const exported: { data: string; width: number; height: number; scale: number; pageId: string }[] = [];
+			for (const photo of q.photos) exported.push({ data: photo.data, width: photo.width, height: photo.height, scale: 1, pageId: photo.id });
 			for (const page of q.pages) { const out = await exportAnswerPage(page); if (out) exported.push(out); }
 			const alive = new Set(q.pages.flatMap((p) => p.strokes.map((s) => s.id)));
 			questions.push({
@@ -974,9 +1236,10 @@ async function handInPaper(): Promise<void> {
 		const res = await fetch("/api/paper/submit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: run.paper.key, startedAt: run.startedAt, questions, events: run.events }) });
 		const body = await res.json().catch(() => ({})) as { error?: string; pages?: number };
 		if (!res.ok) throw new Error(body.error ?? `The Mac refused the paper (${res.status}).`);
-		inPaper = false; paperRun = null;
-		loadPages(scratch ?? { pages: [blankPage()], undo: [], redo: [] }); scratch = null;
+		inPaper = false; paperRun = null; pendingPaperPhotoIds.clear();
+		loadPages(scratch ?? { pages: [blankPage()], photos: [], undo: [], redo: [] }); scratch = null;
 		afterPaperSwitch();
+		void prunePhotos(referencedPhotoIds());
 		toast("Handed in. Ask your Exam Practice chat on the Mac to mark it.");
 	} catch (error) {
 		resumeQ(open);
@@ -1015,6 +1278,7 @@ function apply(state: PadState): void {
 
 async function exportPages(): Promise<{ data: string; width: number; height: number }[]> {
 	const out: { data: string; width: number; height: number }[] = [];
+	for (const photo of photos) out.push({ data: photo.data, width: photo.width, height: photo.height });
 	for (const page of pages) {
 		const band = inkBand(page.strokes);
 		if (!band) continue;
@@ -1032,7 +1296,11 @@ async function exportPages(): Promise<{ data: string; width: number; height: num
 
 async function send(submit: boolean): Promise<void> {
 	if (busy) return;
-	if (!hasInk()) { toast("Write something first.", true); return; }
+	await hydrationPromise;
+	if (busy || inPaper) return;
+	if (!hasContent()) { toast("Write or add a photo first.", true); return; }
+	const totalItems = photos.length + pages.filter((p) => p.strokes.length > 0).length;
+	if (totalItems > MAX_PAGES) { toast(`At most ${MAX_PAGES} pages and photos per attach.`, true); return; }
 	busy = true; renderAttachState();
 	toast(submit ? "Sending and submitting…" : "Attaching…");
 	try {
@@ -1041,7 +1309,7 @@ async function send(submit: boolean): Promise<void> {
 		const res = await fetch("/api/attach", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pages: exported, submit }) });
 		const body = await res.json().catch(() => ({})) as { error?: string; attachId?: string; count?: number; requestId?: string | null };
 		if (!res.ok || !body.attachId) throw new Error(body.error ?? `The Mac refused the pages (${res.status}).`);
-		lastAttach = { attachId: body.attachId, signature: sig }; save();
+		lastAttach = { attachId: body.attachId, signature: sig }; save(true);
 		pendingSubmit = body.requestId ?? null;
 		if (!submit) toast(`Attached ${body.count} page${body.count === 1 ? "" : "s"}. Finish your answer on the Mac and submit there.`);
 	} catch (error) {
@@ -1055,13 +1323,15 @@ function onEvent(event: PadEvent): void {
 		pendingSubmit = null;
 		toast(event.ok ? "Submitted on your Mac…" : event.message, !event.ok);
 	} else if (event.type === "accepted" && lastAttach?.attachId === event.attachId) {
-		// The teacher has these pages. Start fresh, unless you kept writing after attaching.
+		// The teacher has these pages. Start fresh, unless you kept editing after attaching.
 		if (lastAttach.signature === signature()) {
 			clearSelection();
-			undoStack = []; redoStack = []; pages = [blankPage()]; lastAttach = undefined; afterEdit();
+			closeLightbox();
+			undoStack = []; redoStack = []; pages = [blankPage()]; photos = []; lastAttach = undefined; afterEdit(true);
+			void prunePhotos(referencedPhotoIds());
 			scroller.scrollTo({ top: 0 });
 			toast("The teacher has your pages. New page ready.");
-		} else { lastAttach = undefined; save(); toast("Sent. You wrote more after attaching; attach again to send the rest."); }
+		} else { lastAttach = undefined; save(true); toast("Sent. You edited after attaching; attach again to send the rest."); }
 	}
 }
 function connect(): void {
@@ -1076,12 +1346,55 @@ document.addEventListener("visibilitychange", () => {
 	if (document.visibilityState === "visible") fetch("/api/state").then((r) => r.json()).then((s: PadState) => apply(s)).catch(() => {});
 });
 
+async function hydrateSavedPhotos(): Promise<void> {
+	const ids = new Set<string>(pendingScratchPhotoIds);
+	for (const list of pendingPaperPhotoIds.values()) for (const id of list) ids.add(id);
+	if (ids.size) {
+		const loaded = await getPhotosByIds([...ids]);
+		const merge = (savedIds: readonly string[], live: readonly PhotoItem[]) => {
+			const seen = new Set(live.map((p) => p.id));
+			const restored: PhotoItem[] = [];
+			for (const id of savedIds) {
+				if (seen.has(id)) continue;
+				const item = loaded.get(id);
+				if (item) { seen.add(id); restored.push(item); }
+			}
+			return [...restored, ...live];
+		};
+		if (pendingScratchPhotoIds.length) {
+			if (inPaper && scratch) scratch.photos = merge(pendingScratchPhotoIds, scratch.photos);
+			else if (!inPaper) photos = merge(pendingScratchPhotoIds, photos);
+		}
+		if (paperRun) {
+			for (let i = 0; i < paperRun.qs.length; i++) {
+				const q = paperRun.qs[i]!;
+				const qIds = pendingPaperPhotoIds.get(q.n);
+				if (!qIds?.length) continue;
+				if (inPaper && i === paperRun.current) photos = merge(qIds, photos);
+				else q.photos = merge(qIds, q.photos);
+			}
+		}
+		pendingScratchPhotoIds = [];
+		pendingPaperPhotoIds.clear();
+		renderPhotos();
+		renderTools();
+		renderAttachState();
+		renderPaperBar();
+	}
+	await prunePhotos(referencedPhotoIds());
+}
+
 if (inPaper && paperRun) {
 	// Reopened mid-paper: back to the open question (its clock stays paused until you write).
 	inPaper = false; scratch = null;
 	enterPaper(paperRun.paper);
 }
+const hydrationPromise = hydrateSavedPhotos().catch(() => {
+	pendingScratchPhotoIds = [];
+	pendingPaperPhotoIds.clear();
+});
 rebuildPages();
+renderPhotos();
 renderTools();
 renderAttachState();
 renderQuestionArea();

@@ -152,3 +152,26 @@ body { font: 14px/1.5 var(--font-prose); -webkit-user-select: none; user-select:
 .pad-q-text .pad-latex { filter: invert(.9) hue-rotate(180deg); border-radius: 6px; }
 @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .pad-q-text .pad-latex { filter: none; } }
 :root[data-theme="light"] .pad-q-text .pad-latex { filter: none; }
+
+/* Standalone photo attachments (camera & photo library). */
+.pad-photos { max-width: 1100px; margin: 0 auto 16px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.pad-photos[hidden] { display: none; }
+.pad-photos-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.pad-photos-label { font: 500 11px var(--font-ui); text-transform: uppercase; letter-spacing: .025em; color: var(--muted-foreground); }
+.pad-photos-grid { display: flex; flex-wrap: wrap; gap: 10px; }
+.pad-photo-card { position: relative; width: 136px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--background); display: flex; flex-direction: column; }
+.pad-photo-thumb { display: block; width: 100%; height: 108px; padding: 0; border: 0; background: var(--accent); cursor: pointer; overflow: hidden; }
+.pad-photo-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pad-photo-actions { display: flex; justify-content: space-between; gap: 4px; padding: 4px; border-top: 1px solid var(--border); background: var(--card); }
+.pad-photo-action { flex: 1 1 0; height: 28px; min-width: 0; padding: 0; font-size: 14px; }
+.pad-photo-action svg { width: 15px; height: 15px; }
+
+/* Full-screen photo preview lightbox. */
+.pad-lightbox { position: fixed; inset: 0; z-index: 6; background: rgba(0, 0, 0, .78); display: flex; align-items: center; justify-content: center; padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom)); }
+.pad-lightbox[hidden] { display: none; }
+.pad-lightbox-sheet { width: min(960px, 100%); max-height: 100%; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 12px; background: var(--card); overflow: hidden; box-shadow: 0 12px 36px rgba(0, 0, 0, .5); }
+.pad-lightbox-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.pad-lightbox-title { font: 500 13px var(--font-ui); color: var(--muted-foreground); }
+.pad-lightbox-controls { display: flex; align-items: center; gap: 6px; }
+.pad-lightbox-body { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 12px; background: var(--background); overflow: auto; }
+.pad-lightbox-body img { max-width: 100%; max-height: calc(100vh - 140px); object-fit: contain; display: block; border-radius: 4px; }

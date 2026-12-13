@@ -16,10 +16,14 @@ plain messages otherwise.
 3. In a session, click **iPad** in the top bar (or ⋯ → iPad when the window is
    narrow), scan the QR code with the iPad's Camera, open the link, then
    Safari → Share → **Add to Home Screen**.
-4. Write. **Attach** puts the pages on your next answer (finish and submit on
-   the Mac). **Attach & Submit** also presses the Mac's Submit, if the answer is
-   ready there; otherwise the iPad says what's missing and keeps the pages
-   attached. Pages clear on the iPad once the teacher has them.
+4. Write or snap photos. Tap the **Camera** button to open the iPad's camera
+   directly, or the **Photos** button to pick one or more existing images from
+   your Photo Library or Files (works in both Scratchpad and Exam Paper modes;
+   tap a thumbnail to preview full-screen, rotate 90°, or remove). **Attach**
+   puts the pages and photos on your next answer (finish and submit on the Mac).
+   **Attach & Submit** also presses the Mac's Submit, if the answer is ready
+   there; otherwise the iPad says what's missing and keeps them attached. Pages
+   and photos clear on the iPad once the teacher has them.
 
 Pen panel (tap the active pen): Ballpoint/Fountain, three size presets plus a
 fine slider, stabilization 0–100 % (lag-free, shape-only smoothing), four
