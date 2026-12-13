@@ -10,7 +10,7 @@ export function catalogTreeDigest(root: string): string | undefined {
 	const hash = createHash("sha256");
 	let count = 0, bytes = 0;
 	function visit(relative: string, depth: number) {
-		const filename = path.join(root, relative);
+		const filename = path.join(/* turbopackIgnore: true */ root, relative);
 		const stat = fs.lstatSync(filename);
 		if (++count > 1550 || depth > 16 || stat.isSymbolicLink()) throw new Error("Different folder layout");
 		hash.update(`${relative.length}:${relative}:`);
@@ -29,14 +29,14 @@ export function catalogTreeDigest(root: string): string | undefined {
 /** Staged publication is synchronous under the host's lifecycle queue. Only
  * dist is replaced. If rollback itself fails, keep the old build for recovery. */
 export function publishCatalogFiles(directory: string, id: string, files: ReadonlyMap<string, Buffer>, mode: "new" | "update" | "reinstall", save: (digest: string) => void) {
-	const root = path.join(directory, id), dist = path.join(root, "dist");
-	const stage = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX));
-	const incoming = path.join(stage, id), built = path.join(incoming, "dist"), backup = path.join(stage, "old-dist");
+	const root = path.join(/* turbopackIgnore: true */ directory, id), dist = path.join(/* turbopackIgnore: true */ root, "dist");
+	const stage = fs.mkdtempSync(path.join(/* turbopackIgnore: true */ directory, COMMUNITY_STAGE_PREFIX));
+	const incoming = path.join(/* turbopackIgnore: true */ stage, id), built = path.join(/* turbopackIgnore: true */ incoming, "dist"), backup = path.join(/* turbopackIgnore: true */ stage, "old-dist");
 	let backedUp = false, published = false;
 	try {
 		fs.mkdirSync(built, { recursive: true });
 		for (const [relative, contents] of files) {
-			const filename = path.join(built, relative);
+			const filename = path.join(/* turbopackIgnore: true */ built, relative);
 			if (!filename.startsWith(built + path.sep)) throw new Error("Unsafe package file");
 			fs.mkdirSync(path.dirname(filename), { recursive: true });
 			fs.writeFileSync(filename, contents, { flag: "wx", mode: 0o600 });
@@ -56,7 +56,7 @@ export function publishCatalogFiles(directory: string, id: string, files: Readon
 		save(digest);
 	} catch (error) {
 		try {
-			if (published) fs.renameSync(mode === "new" ? root : dist, path.join(stage, "uncommitted"));
+			if (published) fs.renameSync(mode === "new" ? root : dist, path.join(/* turbopackIgnore: true */ stage, "uncommitted"));
 			if (backedUp) fs.renameSync(backup, dist);
 		} catch { throw new Error(`Rollback failed. The previous build, if any, was retained in ${stage}.`); }
 		try { fs.rmSync(stage, { recursive: true, force: true }); } catch { /* Staging is not discoverable as a plugin. */ }
@@ -68,11 +68,11 @@ export function publishCatalogFiles(directory: string, id: string, files: Readon
 /** Remove only the attested build. Move it out of discovery first; recheck
  * the staged tree before deletion and restore it if the evidence changed. */
 export function removeCatalogFiles(directory: string, id: string, expectedTree: string) {
-	const root = path.join(directory, id), dist = path.join(root, "dist");
+	const root = path.join(/* turbopackIgnore: true */ directory, id), dist = path.join(/* turbopackIgnore: true */ root, "dist");
 	const stat = fs.lstatSync(root);
 	if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Unsafe plugin directory");
-	const stage = fs.mkdtempSync(path.join(directory, COMMUNITY_STAGE_PREFIX));
-	const backup = path.join(stage, "old-dist");
+	const stage = fs.mkdtempSync(path.join(/* turbopackIgnore: true */ directory, COMMUNITY_STAGE_PREFIX));
+	const backup = path.join(/* turbopackIgnore: true */ stage, "old-dist");
 	let moved = false;
 	try {
 		fs.renameSync(dist, backup); moved = true;

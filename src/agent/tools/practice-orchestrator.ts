@@ -147,6 +147,7 @@ const paperSchema = Type.Object({
 		topic_ids: Type.Optional(Type.Array(Type.String())),
 		solution: Type.Optional(Type.String({ description: "Your full worked solution with the mark split (answer key)." })),
 		space_lines: Type.Optional(Type.Number({ description: "Working-space lines (default ≈ 2.2 × marks)." })),
+		multiple_choice: Type.Optional(Type.Boolean({ description: "True for a multiple-choice question (options (A), (B), (C)… in the text). In iPad mode MC questions are printed about five to a page that the learner writes on, circling their answer, like the real exam." })),
 	}), { minItems: 1, maxItems: 30 }),
 	plan_item_id: Type.Optional(Type.String()),
 });

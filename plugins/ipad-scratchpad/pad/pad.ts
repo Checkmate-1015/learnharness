@@ -5,6 +5,8 @@ import {
 } from "./ink.ts";
 import { markdownToHtml } from "./markdown.ts";
 import { scribbleTargets } from "./scribble.ts";
+import { TwoFingerTap } from "./two-finger-tap.ts";
+import { paperUnits, questionAt, sheetOf, tintPrint, unitLabel } from "./mc-sheet.ts";
 import {
 	IDENTITY, OPPOSITE, closeLoop, isIdentity, lassoSelect, mapBox, moveTransform, outlineHandles, resizeTransform, strokesBox,
 	transformPoints, transformStroke,
@@ -23,12 +25,13 @@ const SLIDERS = icon('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><
 
 // ── Persistent state (survives Safari reloading the tab) ──────────────────────
 type Theme = "auto" | "dark" | "light";
-interface Settings { pen: PenKind; presets: [number, number, number, number]; preset: 0 | 1 | 2 | 3; color: InkColor; smoothing: number; theme: Theme; scribble: boolean; scribbleTip?: boolean }
-interface Page { id: string; strokes: InkStroke[] }
-interface Saved { v: 1; settings: Settings; pages: { id: string; strokes: { id: string; c: InkColor; s: number; k: PenKind; p: number[] }[] }[]; lastAttach?: { attachId: string; signature: string } }
+interface Settings { pen: PenKind; presets: [number, number, number, number]; preset: 0 | 1 | 2 | 3; color: InkColor; smoothing: number; theme: Theme; scribble: boolean; scribbleTip?: boolean; twoFingerTap: boolean; backToPen: boolean }
+/** `sheet`: an MC page printed under the ink (LOCAL PATCH mc-pages). */
+interface Page { id: string; strokes: InkStroke[]; sheet?: string }
+interface Saved { v: 1; settings: Settings; pages: { id: string; sheet?: string; strokes: { id: string; c: InkColor; s: number; k: PenKind; p: number[] }[] }[]; lastAttach?: { attachId: string; signature: string } }
 
 const STORE = "lhpad.v1";
-const DEFAULT_SETTINGS: Settings = { pen: "fountain", presets: [1.2, 2.2, 3.6, 5.0], preset: 1, color: "ink", smoothing: 35, theme: "auto", scribble: true };
+const DEFAULT_SETTINGS: Settings = { pen: "fountain", presets: [1.2, 2.2, 3.6, 5.0], preset: 1, color: "ink", smoothing: 35, theme: "auto", scribble: true, twoFingerTap: true, backToPen: true };
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const blankPage = (): Page => ({ id: uid(), strokes: [] });
 
@@ -36,10 +39,10 @@ let settings: Settings = { ...DEFAULT_SETTINGS, presets: [...DEFAULT_SETTINGS.pr
 let pages: Page[] = [blankPage()];
 let lastAttach: { attachId: string; signature: string } | undefined;
 type PackedPage = Saved["pages"][number];
-const packPages = (list: readonly Page[]): PackedPage[] => list.map((page) => ({ id: page.id, strokes: page.strokes.map((s) => ({
+const packPages = (list: readonly Page[]): PackedPage[] => list.map((page) => ({ id: page.id, ...(page.sheet ? { sheet: page.sheet } : {}), strokes: page.strokes.map((s) => ({
 	id: s.id, c: s.color, s: s.size, k: s.pen, p: s.points.flatMap((pt) => [Math.round(pt.x * 10) / 10, Math.round(pt.y * 10) / 10, Math.round(pt.p * 100) / 100]),
 })) }));
-const unpackPages = (list: readonly PackedPage[]): Page[] => list.map((page) => ({ id: page.id, strokes: page.strokes.map((s) => {
+const unpackPages = (list: readonly PackedPage[]): Page[] => list.map((page) => ({ id: page.id, ...(page.sheet ? { sheet: page.sheet } : {}), strokes: page.strokes.map((s) => {
 	const points: InkPoint[] = [];
 	for (let i = 0; i + 2 < s.p.length; i += 3) points.push({ x: s.p[i]!, y: s.p[i + 1]!, p: s.p[i + 2]! });
 	return { id: s.id, color: s.c, size: s.s, pen: s.k, points };
@@ -51,7 +54,9 @@ const unpackPages = (list: readonly PackedPage[]): Page[] => list.map((page) => 
 // and pauses when you switch away (or the pad goes to the background). Every
 // stroke is timestamped so the marker can see how the working unfolded.
 interface StrokeLog { id: string; page: string; t0: number; t1: number; x0: number; x1: number; y0: number; y1: number }
-interface PaperQ { n: number; pages: Page[]; undo: Page[][]; redo: Page[][]; activeMs: number; runningSince: number | null; firstStrokeAt: number | null; lastStrokeAt: number | null; strokes: StrokeLog[] }
+/** `lastN` (an MC page's first question, LOCAL PATCH mc-pages): the question
+ *  last written next to on the page, whose clock runs while it is open. */
+interface PaperQ { n: number; pages: Page[]; undo: Page[][]; redo: Page[][]; activeMs: number; runningSince: number | null; firstStrokeAt: number | null; lastStrokeAt: number | null; strokes: StrokeLog[]; lastN?: number | null }
 interface PaperRun { paper: PadPaper; current: number; qs: PaperQ[]; startedAt: number | null; events: { t: number; type: string; n: number | null }[] }
 const PAPER_STORE = "lhpad.paper.v1";
 let paperRun: PaperRun | null = null;
@@ -98,7 +103,7 @@ function save(): void {
 
 // ── Undo/redo: snapshots of the page list (strokes are immutable) ────────────
 let undoStack: Page[][] = [], redoStack: Page[][] = [];
-const snapshot = () => pages.map((page) => ({ id: page.id, strokes: [...page.strokes] }));
+const snapshot = () => pages.map((page) => ({ ...page, strokes: [...page.strokes] }));
 function commit(next: Page[]): void {
 	undoStack.push(snapshot()); if (undoStack.length > 200) undoStack.shift();
 	redoStack = []; pages = next; afterEdit();
@@ -160,7 +165,8 @@ const clearBtn = textButton("Clear", () => {
 	if (!hasInk()) return;
 	if (!confirm("Clear all pages? You can undo this.")) return;
 	clearSelection();
-	commit([blankPage()]);
+	// An MC page keeps its printed questions; only the ink goes.
+	commit([pages[0]?.sheet ? { ...blankPage(), sheet: pages[0].sheet } : blankPage()]);
 });
 const sep = () => el("span", "pad-sep");
 tools.append(penBtn, eraserBtn, lassoBtn, sep(), ...presetButtons, colorBtn, settingsBtn, sep(), undoBtn, redoBtn, clearBtn);
@@ -187,6 +193,15 @@ applyTheme();
 lightQuery.addEventListener("change", () => { applyTheme(); renderTools(); renderPanel(); repaintAll(); });
 
 const currentSize = () => settings.presets[settings.preset];
+// LOCAL PATCH (two-finger eraser): stands in for the Pencil's double-tap,
+// which a web page never receives.
+const twoFingers = new TwoFingerTap();
+function toggleEraser(): void {
+	tool = tool === "eraser" ? "pen" : "eraser";
+	panel.hidden = true;
+	renderTools();
+	toast(tool === "eraser" ? "Eraser" : "Pen");
+}
 function renderTools(): void {
 	penBtn.classList.toggle("is-active", tool === "pen");
 	eraserBtn.classList.toggle("is-active", tool === "eraser");
@@ -256,6 +271,16 @@ function renderPanel(): void {
 	for (const [value, label] of [[true, "On"], [false, "Off"]] as const) {
 		scribbleRow.append(textButton(label, () => { settings.scribble = value; save(); renderPanel(); }, settings.scribble === value ? "is-active" : ""));
 	}
+	// LOCAL PATCH (two-finger eraser): the gesture can be turned off.
+	const twoFingerRow = el("div", "pad-segment");
+	for (const [value, label] of [[true, "On"], [false, "Off"]] as const) {
+		twoFingerRow.append(textButton(label, () => { settings.twoFingerTap = value; save(); renderPanel(); }, settings.twoFingerTap === value ? "is-active" : ""));
+	}
+	// LOCAL PATCH (back to pen)
+	const backToPenRow = el("div", "pad-segment");
+	for (const [value, label] of [[true, "On"], [false, "Off"]] as const) {
+		backToPenRow.append(textButton(label, () => { settings.backToPen = value; save(); renderPanel(); }, settings.backToPen === value ? "is-active" : ""));
+	}
 	const sizeRow = el("div", "pad-inline"); sizeRow.append(size, sizeValue);
 	const smoothRow = el("div", "pad-inline"); smoothRow.append(smooth, smoothValue);
 	panel.append(
@@ -268,6 +293,10 @@ function renderPanel(): void {
 		previewCanvas,
 		row("Scribble to erase", scribbleRow),
 		el("p", "pad-hint", "Scrub back and forth over ink to erase it, as in GoodNotes. Undo brings it back."),
+		row("Two-finger tap to erase", twoFingerRow),
+		el("p", "pad-hint", "Tap the page with two fingers to switch between pen and eraser."),
+		row("Back to pen after erasing", backToPenRow),
+		el("p", "pad-hint", "After an eraser stroke that erases something, the pad switches back to the pen. A stroke that misses keeps the eraser."),
 		row("Appearance", themeRow),
 		el("p", "pad-hint", "Auto follows your iPad's light/dark setting. Pages always reach the teacher as dark ink on white."),
 	);
@@ -304,7 +333,7 @@ function layout(): void {
 		if (view.canvas.width !== pw || view.canvas.height !== ph) { view.canvas.width = pw; view.canvas.height = ph; }
 		view.scale = pw / PAGE_W;
 		view.g.setTransform(view.scale, 0, 0, view.scale, 0, 0);
-		paintPage(view.g, view.page.strokes, palette(), PAGE_W, PAGE_H);
+		paintView(view);
 	}
 	renderSelection();
 }
@@ -324,7 +353,50 @@ function rebuildPages(): void {
 	pageList.replaceChildren(...views.map((view) => view.wrap));
 	layout();
 }
-function repaintAll(): void { for (const view of views) paintPage(view.g, view.page.strokes, palette(), PAGE_W, PAGE_H); }
+function repaintAll(): void { for (const view of views) paintView(view); }
+function paintView(view: View, strokes: readonly InkStroke[] = view.page.strokes): void { paintPage(view.g, strokes, palette(), PAGE_W, PAGE_H, sheetSource(view.page)); }
+
+// MC pages (LOCAL PATCH mc-pages): the printed questions under the ink, from
+// the Mac, recolored for dark mode.
+const sheetImages = new Map<string, HTMLImageElement>();
+const tintedSheets = new Map<string, HTMLCanvasElement>();
+function sheetImage(id: string): HTMLImageElement | null {
+	if (!paperRun) return null;
+	const key = `${paperRun.paper.key}/${id}`;
+	let img = sheetImages.get(key);
+	if (!img) {
+		img = new Image(); img.decoding = "async";
+		img.addEventListener("load", () => repaintAll(), { once: true });
+		img.src = `/api/paper/image?n=${encodeURIComponent(id)}&k=${encodeURIComponent(paperRun.paper.key)}`;
+		sheetImages.set(key, img);
+	}
+	return img;
+}
+function sheetSource(page: Page, pal: Palette = palette()): CanvasImageSource | null {
+	const img = page.sheet ? sheetImage(page.sheet) : null;
+	if (!img?.complete || !img.naturalWidth) return null;
+	if (pal.paper.toLowerCase() === "#ffffff") return img;
+	const key = `${img.src}|${pal.paper}|${pal.ink}`;
+	let tinted = tintedSheets.get(key);
+	if (!tinted) {
+		tinted = document.createElement("canvas");
+		tinted.width = img.naturalWidth; tinted.height = img.naturalHeight;
+		const g = tinted.getContext("2d", { willReadFrequently: true })!;
+		g.drawImage(img, 0, 0);
+		const data = g.getImageData(0, 0, tinted.width, tinted.height);
+		tintPrint(data.data, pal.paper, pal.ink);
+		g.putImageData(data, 0, 0);
+		tintedSheets.set(key, tinted);
+	}
+	return tinted;
+}
+/** The printed page, once loaded (for handing it in). */
+async function loadedSheet(id: string): Promise<HTMLImageElement | null> {
+	const img = sheetImage(id);
+	if (!img) return null;
+	if (!img.complete) await new Promise((resolve) => { img.addEventListener("load", resolve, { once: true }); img.addEventListener("error", resolve, { once: true }); });
+	return img.naturalWidth ? img : null;
+}
 function afterEdit(): void {
 	if (pages.length === 0) pages = [blankPage()];
 	rebuildPages(); renderTools(); save(); renderAttachState();
@@ -505,7 +577,7 @@ function liftSelection(view: View): Lift {
 	g.setTransform(view.scale, 0, 0, view.scale, -box.x * view.scale, -box.y * view.scale);
 	for (const s of strokes) paintStroke(g, s, palette());
 	const chosen = new Set(selection!.ids);
-	paintPage(view.g, view.page.strokes.filter((s) => !chosen.has(s.id)), palette(), PAGE_W, PAGE_H);
+	paintView(view, view.page.strokes.filter((s) => !chosen.has(s.id)));
 	wetBegin(view);
 	const lifted = { bitmap, box };
 	drawLift(lifted, IDENTITY);
@@ -561,7 +633,7 @@ function endGesture(e: PointerEvent): void {
 	if (!selection) return;
 	if (isIdentity(t) || e.type === "pointercancel") {
 		const { view } = selection;
-		paintPage(view.g, view.page.strokes, palette(), PAGE_W, PAGE_H);
+		paintView(view);
 		renderSelection();
 		return;
 	}
@@ -612,6 +684,11 @@ function attachInput(view: View): void {
 		if (tap?.id === e.pointerId) tap = undefined;
 	});
 	canvas.addEventListener("pointercancel", (e) => { if (tap?.id === e.pointerId) tap = undefined; });
+	// LOCAL PATCH (two-finger eraser): a quick two-finger tap switches pen ↔ eraser.
+	canvas.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch") twoFingers.down(e.pointerId, e.clientX, e.clientY, e.timeStamp); });
+	canvas.addEventListener("pointermove", (e) => { if (e.pointerType === "touch") twoFingers.move(e.pointerId, e.clientX, e.clientY); });
+	canvas.addEventListener("pointerup", (e) => { if (e.pointerType === "touch" && twoFingers.up(e.pointerId, e.timeStamp) && settings.twoFingerTap) toggleEraser(); });
+	canvas.addEventListener("pointercancel", (e) => { if (e.pointerType === "touch") twoFingers.cancel(e.pointerId); });
 	const toPage = (e: PointerEvent): InkPoint => {
 		const rect = canvas.getBoundingClientRect();
 		const p = e.pointerType === "pen" ? Math.max(0.05, e.pressure || 0) : 0.5;
@@ -624,7 +701,7 @@ function attachInput(view: View): void {
 		if (!page) return;
 		page.strokes = page.strokes.filter((s) => !hit.includes(s.id));
 		view.page = page; erasing!.changed = true;
-		paintPage(view.g, page.strokes, palette(), PAGE_W, PAGE_H);
+		paintView(view);
 	};
 	canvas.addEventListener("pointerdown", (e) => {
 		if (e.pointerType === "touch" || pointer !== undefined || (e.pointerType === "mouse" && e.button !== 0)) return;
@@ -645,7 +722,7 @@ function attachInput(view: View): void {
 			wetBegin(view); drawLasso(lasso);
 			return;
 		}
-		strokeT0 = Date.now(); paperPenDown();
+		strokeT0 = Date.now(); paperPenDown(view, pt.y);
 		input = new InkInput(settings.smoothing / 100);
 		input.add(pt);
 		stroke = { id: uid(), color: settings.color, size: currentSize(), pen: settings.pen, points: [] };
@@ -672,6 +749,8 @@ function attachInput(view: View): void {
 			const { before, changed } = erasing; erasing = undefined;
 			if (changed) { undoStack.push(before); if (undoStack.length > 200) undoStack.shift(); redoStack = []; afterEdit(); paperEvent("erase"); }
 			else pages = before;
+			// LOCAL PATCH (back to pen): a stroke that erased something returns to the pen.
+			if (changed && tool === "eraser" && settings.backToPen) { tool = "pen"; renderTools(); toast("Pen"); }
 			return;
 		}
 		if (lasso) {
@@ -738,27 +817,52 @@ function renderQuestion(question: PadQuestion | null, laptopOnline: boolean): vo
 // ── Exam paper mode ───────────────────────────────────────────────────────────
 function paperElapsed(q: PaperQ, now = Date.now()): number { return q.activeMs + (q.runningSince ? now - q.runningSince : 0); }
 const clock = (ms: number) => { const total = Math.floor(ms / 1000), m = Math.floor(total / 60), sec = total % 60; return `${m}:${String(sec).padStart(2, "0")}`; };
+/** The open tab's question (an MC page's first question): it holds the pages. */
 const openQ = (): PaperQ | null => (inPaper && paperRun ? paperRun.qs[paperRun.current] ?? null : null);
+/** The question whose clock runs while its tab is open: on an MC page, the
+ *  one last written next to (none before the first stroke). */
+function timedQ(): PaperQ | null {
+	const q = openQ();
+	if (!q || !paperRun || !sheetOf(paperRun.paper.sheets, q.n)) return q;
+	return q.lastN == null ? null : paperRun.qs.find((x) => x.n === q.lastN) ?? null;
+}
+const pauseOpen = () => { const q = timedQ(); if (q) pauseQ(q); };
+const resumeOpen = () => { const q = timedQ(); if (q) resumeQ(q); };
 function pauseQ(q: PaperQ): void { if (q.runningSince) { q.activeMs += Date.now() - q.runningSince; q.runningSince = null; } }
 /** A started question's clock runs whenever it is the open question. */
 function resumeQ(q: PaperQ): void { if (paperRun?.startedAt && q.firstStrokeAt && !q.runningSince && document.visibilityState === "visible") q.runningSince = Date.now(); }
 function paperEvent(type: string): void {
 	if (!inPaper || !paperRun) return;
-	paperRun.events.push({ t: Date.now(), type, n: openQ()?.n ?? null });
+	paperRun.events.push({ t: Date.now(), type, n: timedQ()?.n ?? openQ()?.n ?? null });
 	if (paperRun.events.length > 5000) paperRun.events.shift();
 }
-/** The Pencil touched the open question: its clock starts (or keeps) running. */
-function paperPenDown(): void {
-	const q = openQ();
-	if (!q) return;
+/** The question the stroke being written counts for. */
+let strokeQ: PaperQ | null = null;
+/** The Pencil touched the open question: its clock starts (or keeps) running.
+ *  On an MC page, the question beside the pen (`y` down the printed page; on
+ *  an added page, the one last written next to). */
+function paperPenDown(view: View, y: number): void {
+	const lead = openQ();
+	strokeQ = null;
+	if (!lead) return;
 	const now = Date.now();
 	if (!paperRun!.startedAt) return; // the cover is showing: nothing to write on yet
+	let q = lead;
+	const sheet = sheetOf(paperRun!.paper.sheets, lead.n);
+	if (sheet) {
+		const n = view.page.sheet ? questionAt(sheet, y) : lead.lastN ?? sheet.slots[0]!.n;
+		q = paperRun!.qs.find((x) => x.n === n) ?? lead;
+		const before = timedQ();
+		if (before && before !== q) pauseQ(before);
+		lead.lastN = q.n;
+	}
+	strokeQ = q;
 	if (!q.firstStrokeAt) { q.firstStrokeAt = now; paperEvent("start"); }
 	if (!q.runningSince) q.runningSince = now;
 	renderPaperClocks();
 }
 function paperStroke(view: View, stroke: InkStroke, t0: number): void {
-	const q = openQ(), box = inkBounds(stroke, stroke.points);
+	const q = strokeQ ?? openQ(), box = inkBounds(stroke, stroke.points);
 	if (!q || !box) return;
 	const now = Date.now();
 	q.lastStrokeAt = now;
@@ -770,7 +874,12 @@ const loadPages = (from: { pages: Page[]; undo: Page[][]; redo: Page[][] }) => {
 };
 const freshRun = (paper: PadPaper): PaperRun => ({
 	paper, current: 0, startedAt: null, events: [],
-	qs: paper.questions.map((q) => ({ n: q.n, pages: [blankPage()], undo: [], redo: [], activeMs: 0, runningSince: null, firstStrokeAt: null, lastStrokeAt: null, strokes: [] })),
+	qs: paper.questions.map((q) => {
+		// An MC page's questions share their first question's pages, starting with the printed page.
+		const sheet = sheetOf(paper.sheets, q.n);
+		const pages = !sheet ? [blankPage()] : sheet.slots[0]!.n === q.n ? [{ ...blankPage(), sheet: sheet.id }] : [];
+		return { n: q.n, pages, undo: [], redo: [], activeMs: 0, runningSince: null, firstStrokeAt: null, lastStrokeAt: null, strokes: [] };
+	}),
 });
 const runHasInk = (run: PaperRun) => run.qs.some((q, i) => (inPaper && i === run.current ? pages : q.pages).some((p) => p.strokes.length));
 function afterPaperSwitch(): void {
@@ -789,7 +898,7 @@ function enterPaper(paper: PadPaper): void {
 	scratch = { pages, undo: undoStack, redo: redoStack };
 	inPaper = true;
 	const q = openQ()!;
-	loadPages(q); resumeQ(q); paperEvent("open");
+	loadPages(q); resumeOpen(); paperEvent("open");
 	afterPaperSwitch();
 }
 /** Back to the scratchpad; the paper (and its clocks, paused) waits. */
@@ -797,7 +906,7 @@ function leavePaper(): void {
 	if (!inPaper || !paperRun) return;
 	clearSelection();
 	const q = openQ()!;
-	paperEvent("leave"); pauseQ(q); stashOpen(q);
+	paperEvent("leave"); pauseOpen(); stashOpen(q);
 	inPaper = false;
 	loadPages(scratch ?? { pages: [blankPage()], undo: [], redo: [] }); scratch = null;
 	afterPaperSwitch();
@@ -806,26 +915,27 @@ function goToQuestion(index: number): void {
 	if (!inPaper || !paperRun || index === paperRun.current || index < 0 || index >= paperRun.qs.length) return;
 	clearSelection();
 	const from = openQ()!;
-	paperEvent("leave"); pauseQ(from); stashOpen(from);
+	paperEvent("leave"); pauseOpen(); stashOpen(from);
 	paperRun.current = index;
 	const to = openQ()!;
-	loadPages(to); resumeQ(to); paperEvent("open");
+	loadPages(to); resumeOpen(); paperEvent("open");
 	afterPaperSwitch();
 }
-nextQuestionButton.addEventListener("click", () => { if (paperRun) goToQuestion(paperRun.current + 1); });
+/** The next tab's first question, if any. */
+const nextUnit = (run: PaperRun) => paperUnits(run.qs, run.paper.sheets).find((u) => u.index > run.current) ?? null;
+nextQuestionButton.addEventListener("click", () => { const next = paperRun && nextUnit(paperRun); if (next) goToQuestion(next.index); });
 document.addEventListener("visibilitychange", () => {
-	const q = openQ();
-	if (!q) return;
-	if (document.visibilityState === "hidden") { paperEvent("hidden"); pauseQ(q); save(); }
-	else { resumeQ(q); paperEvent("visible"); }
+	if (!openQ()) return;
+	if (document.visibilityState === "hidden") { paperEvent("hidden"); pauseOpen(); save(); }
+	else { resumeOpen(); paperEvent("visible"); }
 });
 
-let clockLabels: { q: PaperQ; label: HTMLElement }[] = [];
+let clockLabels: { qs: PaperQ[]; label: HTMLElement }[] = [];
 let totalLabel: HTMLElement | null = null;
 function renderPaperClocks(): void {
 	if (!paperRun) return;
 	const now = Date.now();
-	for (const { q, label } of clockLabels) label.textContent = q.firstStrokeAt ? clock(paperElapsed(q, now)) : "–";
+	for (const { qs, label } of clockLabels) label.textContent = qs.some((q) => q.firstStrokeAt) ? clock(qs.reduce((t, q) => t + paperElapsed(q, now), 0)) : "–";
 	if (totalLabel) {
 		const used = paperRun.startedAt ? now - paperRun.startedAt : 0, limit = paperRun.paper.durationMinutes;
 		totalLabel.textContent = limit ? `${clock(used)} / ${limit}:00` : clock(used);
@@ -844,10 +954,11 @@ function renderPaperBar(): void {
 	clockLabels = []; totalLabel = null;
 	paperBar.replaceChildren();
 	const offered = server?.paper && !server.paper.submittedAt ? server.paper : null;
-	nextQuestionButton.hidden = !inPaper || !paperRun || paperRun.current >= paperRun.qs.length - 1;
+	const next = inPaper && paperRun ? nextUnit(paperRun) : null;
+	nextQuestionButton.hidden = !next;
 	if (inPaper && paperRun) {
 		const run = paperRun;
-		nextQuestionButton.textContent = `Next: Question ${run.qs[run.current + 1]?.n ?? ""} →`;
+		if (next) nextQuestionButton.textContent = next.ns.length > 1 ? `Next: Questions ${next.ns[0]}–${next.ns.at(-1)} →` : `Next: Question ${next.ns[0]} →`;
 		const head = el("div", "pad-paper-head");
 		totalLabel = el("span", "pad-paper-total");
 		head.append(el("span", "pad-paper-title", run.paper.title), totalLabel);
@@ -859,15 +970,16 @@ function renderPaperBar(): void {
 			return;
 		}
 		const tabs = el("div", "pad-paper-tabs"); tabs.setAttribute("role", "tablist");
-		run.qs.forEach((q, i) => {
-			const tab = el("button", `pad-btn pad-paper-tab${i === run.current ? " is-active" : ""}${q.firstStrokeAt ? " is-started" : ""}`);
+		for (const unit of paperUnits(run.qs, run.paper.sheets)) {
+			const i = unit.index, qs = unit.ns.map((n) => run.qs.find((q) => q.n === n)!);
+			const tab = el("button", `pad-btn pad-paper-tab${i === run.current ? " is-active" : ""}${qs.some((q) => q.firstStrokeAt) ? " is-started" : ""}`);
 			tab.type = "button"; tab.setAttribute("role", "tab"); tab.setAttribute("aria-selected", String(i === run.current));
 			const label = el("span", "pad-paper-clock");
-			tab.append(el("span", "", `Q${q.n}`), label);
+			tab.append(el("span", "", unitLabel(unit.ns)), label);
 			tab.addEventListener("click", () => goToQuestion(i));
-			clockLabels.push({ q, label });
+			clockLabels.push({ qs, label });
 			tabs.append(tab);
-		});
+		}
 		const scratchBtn = textButton("Scratchpad", () => leavePaper(), "pad-outline");
 		scratchBtn.title = "Leave the paper for the scratchpad. Its clocks pause until you come back.";
 		paperBar.append(head, tabs, scratchBtn);
@@ -890,8 +1002,20 @@ function renderPaperQuestion(run: PaperRun): void {
 	const q = run.paper.questions[run.current]!;
 	questionCard.replaceChildren();
 	questionCard.hidden = false;
+	const units = paperUnits(run.qs, run.paper.sheets), at = units.findIndex((u) => u.index === run.current);
+	const sheet = sheetOf(run.paper.sheets, q.n);
+	if (sheet) {
+		// The questions are printed on the page below.
+		const ns = sheet.slots.map((sl) => sl.n);
+		const marks = run.paper.questions.filter((x) => ns.includes(x.n)).reduce((t, x) => t + (x.marks ?? 0), 0);
+		questionCard.append(
+			el("div", "pad-q-label", `Questions ${ns[0]}${ns.length > 1 ? `–${ns.at(-1)}` : ""}${marks ? ` · ${marks} marks` : ""} · ${at + 1} of ${units.length}`),
+			el("div", "pad-q-text", "Multiple choice: write on the page and circle your answers. Writing beside a question counts toward its time; + Add page for more room."),
+		);
+		return;
+	}
 	const label = `Question ${q.n}${q.marks ? ` · ${q.marks} mark${q.marks === 1 ? "" : "s"}` : ""}`;
-	questionCard.append(el("div", "pad-q-label", `${label} · ${run.current + 1} of ${run.qs.length}`));
+	questionCard.append(el("div", "pad-q-label", `${label} · ${at + 1} of ${units.length}`));
 	const text = el("div", "pad-q-text");
 	if (run.paper.images) paperImage(text, String(q.n), () => richText(text, q.text));
 	else richText(text, q.text);
@@ -938,18 +1062,20 @@ function renderQuestionArea(): void {
 	else renderQuestion(server?.question ?? null, !!server?.laptop.online);
 }
 
-/** One answer page as an image that keeps its top: page y maps to image y × scale. */
-async function exportAnswerPage(page: Page): Promise<{ data: string; width: number; height: number; scale: number; pageId: string } | null> {
-	const band = inkBand(page.strokes);
-	if (!band) return null;
+/** One answer page as an image that keeps its top: page y maps to image y × scale.
+ *  An MC page goes whole, with its printed questions (`force`: even without ink). */
+async function exportAnswerPage(page: Page, force = false): Promise<{ data: string; width: number; height: number; scale: number; pageId: string; sheet?: string } | null> {
+	const band = page.sheet ? { bottom: PAGE_H } : inkBand(page.strokes);
+	if (!band || (page.sheet && !page.strokes.length && !force)) return null;
+	const print = page.sheet ? await loadedSheet(page.sheet) : null;
 	const scale = exportScale(band.bottom);
 	const canvas = document.createElement("canvas");
 	canvas.width = Math.round(PAGE_W * scale); canvas.height = Math.max(1, Math.round(band.bottom * scale));
 	const g = canvas.getContext("2d")!;
 	g.setTransform(scale, 0, 0, scale, 0, 0);
-	paintPage(g, page.strokes, PALETTES.export, PAGE_W, PAGE_H);
+	paintPage(g, page.strokes, PALETTES.export, PAGE_W, PAGE_H, print);
 	await new Promise((resolve) => setTimeout(resolve, 0));
-	return { data: canvas.toDataURL("image/png").split(",")[1]!, width: canvas.width, height: canvas.height, scale, pageId: page.id };
+	return { data: canvas.toDataURL("image/png").split(",")[1]!, width: canvas.width, height: canvas.height, scale, pageId: page.id, ...(page.sheet ? { sheet: page.sheet } : {}) };
 }
 async function handInPaper(): Promise<void> {
 	if (busy || !inPaper || !paperRun) return;
@@ -959,12 +1085,14 @@ async function handInPaper(): Promise<void> {
 	const lines = run.qs.map((q) => `Q${q.n}: ${q.firstStrokeAt ? clock(paperElapsed(q)) : "not attempted"}`);
 	if (!confirm(`Hand in "${run.paper.title}"?\n\n${lines.join("\n")}`)) return;
 	busy = true; renderAttachState(); toast("Handing in…");
-	pauseQ(open); paperEvent("hand-in");
+	pauseOpen(); paperEvent("hand-in");
 	try {
 		const questions = [];
 		for (const q of run.qs) {
 			const exported = [];
-			for (const page of q.pages) { const out = await exportAnswerPage(page); if (out) exported.push(out); }
+			// An MC page goes in whenever its tab has writing, so its added pages keep their order.
+			const inked = q.pages.some((p) => p.strokes.length);
+			for (const page of q.pages) { const out = await exportAnswerPage(page, inked); if (out) exported.push(out); }
 			const alive = new Set(q.pages.flatMap((p) => p.strokes.map((s) => s.id)));
 			questions.push({
 				n: q.n, seconds: Math.round(paperElapsed(q) / 1000), firstStrokeAt: q.firstStrokeAt, lastStrokeAt: q.lastStrokeAt, pages: exported,
@@ -979,7 +1107,7 @@ async function handInPaper(): Promise<void> {
 		afterPaperSwitch();
 		toast("Handed in. Ask your Exam Practice chat on the Mac to mark it.");
 	} catch (error) {
-		resumeQ(open);
+		resumeOpen();
 		toast(error instanceof Error ? error.message : "Could not reach the Mac.", true);
 	} finally { busy = false; renderAttachState(); }
 }

@@ -462,8 +462,8 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	// available for explicit reinstallation from the same repository.
 	function retainedCatalogRoot(id: string, state: State): boolean {
 		if (!state.catalog[id]) return false;
-		const root = path.join(directory, id);
-		try { pluginRoot(root); return !exists(path.join(root, "dist")); }
+		const root = path.join(/* turbopackIgnore: true */ directory, id);
+		try { pluginRoot(root); return !exists(path.join(/* turbopackIgnore: true */ root, "dist")); }
 		catch { return false; }
 	}
 	function requireCatalogRestart(pkg: Package, message: string) {
@@ -581,23 +581,23 @@ export function createPluginHost(deps: PluginHostDependencies) {
 	function catalogAction(listing: CommunityListing, release: CommunityRelease): "Install" | "Update" | null {
 		if (!communityEnabled || coreIds.has(listing.id) || !PLUGIN_ID_PATTERN.test(listing.id) || Object.hasOwn(deps.installationErrors ?? {}, listing.id)) return null;
 		pluginRoot(directory);
-		const root = path.join(directory, listing.id);
+		const root = path.join(/* turbopackIgnore: true */ directory, listing.id);
 		const pkg = packages.get(listing.id), state = readState(stateFile), previous = state.catalog[listing.id];
 		const retained = retainedCatalogRoot(listing.id, state);
 		if (!exists(root) || (retained && previous?.repository === listing.repository)) return pkg && (!pkg.blocked || pkg.info.manifest) ? null : "Install";
 		if (!pkg?.info.manifest || pkg.info.enabled || pkg.activation || pkg.restart || pkg.blocked) return null;
 		if (previous?.repository !== listing.repository || previous.revision !== pkg.info.revision || state.enabled[listing.id] === true || compareCommunityVersions(release.version, pkg.info.manifest.version) <= 0 || pkg.retiring) return null;
 		try { pluginRoot(root); } catch { return null; }
-		return catalogTreeDigest(path.join(root, "dist")) === previous.tree ? "Update" : null;
+		return catalogTreeDigest(path.join(/* turbopackIgnore: true */ root, "dist")) === previous.tree ? "Update" : null;
 	}
 	function catalogUninstallable(id: string, repository: string, state = readState(stateFile)): boolean {
 		if (!communityEnabled || !state.communityEnabled || coreIds.has(id) || !PLUGIN_ID_PATTERN.test(id) || Object.hasOwn(deps.installationErrors ?? {}, id)) return false;
 		const pkg = packages.get(id), previous = state.catalog[id];
 		if (!pkg?.info.manifest || pkg.blocked || previous?.repository !== repository || previous.revision !== pkg.info.revision) return false;
-		const root = path.join(directory, id);
+		const root = path.join(/* turbopackIgnore: true */ directory, id);
 		try { pluginRoot(directory); pluginRoot(root); }
 		catch { return false; }
-		return catalogTreeDigest(path.join(root, "dist")) === previous.tree;
+		return catalogTreeDigest(path.join(/* turbopackIgnore: true */ root, "dist")) === previous.tree;
 	}
 
 	function canUninstall(pkg: Package, state: State): boolean {
@@ -761,7 +761,7 @@ export function createPluginHost(deps: PluginHostDependencies) {
 			return enqueue(async () => {
 				assertOpen(); await initializeInternal();
 				if (signal.aborted || catalogAction(listing, release) !== action) throw new PluginHostError(409, "Plugin availability changed. Refresh Browse.");
-				const state = readState(stateFile), root = path.join(directory, listing.id), update = action === "Update";
+				const state = readState(stateFile), root = path.join(/* turbopackIgnore: true */ directory, listing.id), update = action === "Update";
 				const mode = update ? "update" : exists(root) ? "reinstall" : "new";
 				if (!state.communityEnabled) throw new PluginHostError(409, "Community plugins are off.");
 				// catalogAction above rechecks the on-disk build under the host queue.

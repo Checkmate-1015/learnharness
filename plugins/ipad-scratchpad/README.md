@@ -27,6 +27,12 @@ colours, live preview, Scribble to erase (scrub back and forth over ink to
 erase it, as in GoodNotes; Undo brings it back), and Appearance
 (Auto/Dark/Light).
 
+Two-finger tap anywhere on the page switches between pen and eraser (the
+Apple Pencil's own double-tap and squeeze never reach a web page). Turn it off under
+**Two-finger tap to erase** in the settings panel. After an eraser stroke
+that erases something, the pad switches back to the pen (turn off under
+**Back to pen after erasing**).
+
 Lasso (the loop button next to the eraser), as in GoodNotes: draw any
 free-form loop around ink; it closes back to where you started, and the
 loop itself stays as the selection's outline. Drag inside the loop (Pencil
@@ -37,6 +43,12 @@ Every change is one Undo step.
 
 The question card at the top of the iPad shows the teacher's question with
 its maths, tables and lists.
+
+Exam papers (0.7.0): multiple-choice questions come printed about five to a
+page, one tab per page (e.g. "Q1–5"). Write on the page and circle your
+answers as in a real exam; writing beside a question counts toward that
+question's time, and **+ Add page** gives more room (counted toward the
+question you last wrote beside). Clear keeps the printed questions.
 
 Attached pages show as thumbnails inside the answer box on the Mac (click to
 view, × to remove).

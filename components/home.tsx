@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { dropKeptDraft, keepDraft, keptDraftKey, readKeptDraft } from "@/lib/kept-drafts";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { CornerDownLeftIcon, DumbbellIcon } from "lucide-react";
@@ -50,6 +51,14 @@ export function Home({
 	 * dictation flush lands via setState, invisible to a closure that
 	 * waited through `await finish()`. Kept current at every write. */
 	const topicRef = useRef("");
+	// LOCAL PATCH (kept-drafts): the unsent topic survives leaving the home
+	// page and restarts (one draft for learn and practice), until it starts.
+	const HOME_DRAFT = keptDraftKey("home");
+	const writeTopic = useCallback((v: string) => { topicRef.current = v; setTopic(v); keepDraft(HOME_DRAFT, v); }, [HOME_DRAFT]);
+	useEffect(() => {
+		const saved = readKeptDraft<string>(HOME_DRAFT);
+		if (saved && !topicRef.current) { topicRef.current = saved; setTopic(saved); }
+	}, [HOME_DRAFT]);
 	// First-run gate (model-slots wave, owner 2026-09-20): chats cannot
 	// start until the user has picked all three slots — no defaults for
 	// 33 providers. The dock shows the CTA while unconfigured; submitting
@@ -63,9 +72,7 @@ export function Home({
 		// Ref-first: the join reads the mirror so the send resuming after
 		// `await finish()` sees the dictated tail.
 		append: (t) => {
-			const v = joinDictation(topicRef.current, t);
-			topicRef.current = v;
-			setTopic(v);
+			writeTopic(joinDictation(topicRef.current, t));
 		},
 	});
 	const [busy, setBusy] = useState(false);
@@ -158,6 +165,7 @@ export function Home({
 				...(mode === "practice" ? { kind: "practice" } : {}),
 				...(practiceProps.length > 0 ? { graphContext: { propositions: practiceProps } } : {}),
 			}, fetch, JSON.stringify(catalog?.slots.strong));
+			dropKeptDraft(HOME_DRAFT);
 			router.push(target);
 		} catch {
 			startingRef.current = false;
@@ -255,10 +263,7 @@ export function Home({
 					<PathInput
 						ref={topicInputRef}
 						value={topic}
-						onValueChange={(value) => {
-							topicRef.current = value;
-							setTopic(value);
-						}}
+						onValueChange={writeTopic}
 						defaultDropTarget
 						onKeyDown={(e) => {
 							if (!isInteractionScopeEligible(e.currentTarget, controller)) return;

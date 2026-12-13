@@ -519,8 +519,10 @@ export interface DockSelection {
 
 export const emptyDockSelection = (): DockSelection => ({ selected: new Set(), otherSelected: false, dontKnow: false });
 
-/** In-memory submission snapshot: survives the question form's optimistic
- * unmount, never written to storage. Indices use the call's stable shuffle. */
+/** Submission snapshot: survives the question form's optimistic unmount.
+ * LOCAL PATCH (kept-drafts): also saved to the window's localStorage as the
+ * learner types, so it survives switching chats and restarts. Indices use
+ * the call's stable shuffle. */
 export interface QuestionFormDraft {
 	selection: DockSelection;
 	thinking: string;

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { keepDraft, keptDraftKey, readKeptDraft } from "@/lib/kept-drafts";
 import type { ViewReaderRef } from "./session-view-readers";
 import { ChevronRightIcon } from "lucide-react";
 import { ToolContentResponse } from "@/components/ai-elements/message";
@@ -72,10 +73,15 @@ export interface PracticeDockProps {
 export function PracticeDock({ viewReader, problemCallId, label, onDrillAsk, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
 	const controller = useOptionalInteractionLayers();
 	const rootRef = useRef<HTMLElement>(null);
-	const [nativeThinking, setNativeThinking] = useState("");
+	// LOCAL PATCH (kept-drafts): the working survives switching chats and
+	// restarts, per problem, until it is submitted.
+	const draftKey = keptDraftKey("practice", problemCallId);
+	const [nativeThinking, setNativeThinking] = useState(() => readKeptDraft<string>(draftKey) ?? "");
+	const [draftShownFor, setDraftShownFor] = useState(draftKey);
+	if (draftShownFor !== draftKey) { setDraftShownFor(draftKey); setNativeThinking(readKeptDraft<string>(draftKey) ?? ""); }
 	const custom = useRef(customInput); custom.current = customInput;
 	const thinking = customInput ? customInput.thinking : nativeThinking;
-	const setThinking = (value: string) => { if (custom.current) custom.current.onThinkingChange(value); else setNativeThinking(value); };
+	const setThinking = (value: string) => { if (custom.current) custom.current.onThinkingChange(value); else { setNativeThinking(value); keepDraft(draftKey, value); } };
 	// Ref MIRRORS the field ("nothing gets lost", the question-dock
 	// discipline): a submit resuming after `await finishDictation()` reads
 	// the tail, never a stale closure.

@@ -61,12 +61,14 @@ import {
 	BookIcon,
 	BookOpenIcon,
 	FolderPlusIcon,
+	FolderInputIcon,
+	FolderIcon,
 	Trash2Icon,
 	ListTreeIcon,
 	SearchIcon,
 	XIcon,
 } from "lucide-react";
-import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel } from "@/src/core";
+import { chainsForSelection, chainSourceDirectory, folderEntryCheck, folderMoveTargets, planBulkMove, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel } from "@/src/core";
 import type { GraphChain, GraphNode, SourceDirectory, SourceEntry, SourceFolder, SourceEntrySelection } from "@/src/core";
 import { EditableSourceName, SourceDragRow, sourceNameMatches, SourceFolderTree, type OrganizationChange } from "./source-folder-tree";
 import { chainRow, useChainNavigation } from "./chain-navigation";
@@ -118,6 +120,7 @@ export function ChainTableBody({
 	onToggleNodes,
 	onClear,
 	onDelete,
+	onMoveTo,
 	onClose,
 	selectMode,
 	onSelect,
@@ -160,6 +163,8 @@ export function ChainTableBody({
 	onClear: () => void;
 	/** Opens the full-death confirm dialog (owner, 2026-09-29 night). */
 	onDelete: () => void;
+	/** Moves every selected source and folder into one folder (null = top level). */
+	onMoveTo?: (parentId: string | null) => void;
 	onClose: () => void;
 	/** PRACTICE SELECT (2026-10-04): the floating bar's confirm becomes
 	 *  "Practice these" — no delete fence; the caller owns what the
@@ -168,6 +173,19 @@ export function ChainTableBody({
 	onSelect?: () => void;
 }) {
 	const [creatingFolder, setCreatingFolder] = useState(false);
+	const [moveMenuOpen, setMoveMenuOpen] = useState(false);
+	const moveMenuRef = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (!moveMenuOpen) return;
+		const close = (event: Event) => {
+			if (event instanceof KeyboardEvent ? event.key === "Escape" : !moveMenuRef.current?.contains(event.target as Node)) {
+				event.stopPropagation(); setMoveMenuOpen(false);
+			}
+		};
+		document.addEventListener("pointerdown", close, true);
+		document.addEventListener("keydown", close, true);
+		return () => { document.removeEventListener("pointerdown", close, true); document.removeEventListener("keydown", close, true); };
+	}, [moveMenuOpen]);
 	const tableRef = useRef<HTMLDivElement>(null);
 	const searchRef = useRef<HTMLInputElement>(null);
 	const navigation = useChainNavigation(tableRef, searchRef, keyboardActive);
@@ -615,6 +633,43 @@ export function ChainTableBody({
 							</button>
 						) : (
 							<>
+							{onMoveTo && fullDirectory && (
+								<div ref={moveMenuRef} className="relative">
+									<button
+										type="button"
+										data-testid="chain-move"
+										aria-haspopup="menu"
+										aria-expanded={moveMenuOpen}
+										onClick={() => setMoveMenuOpen((open) => !open)}
+										className="flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+									>
+										<FolderInputIcon aria-hidden="true" className="size-3.5" />
+										Move to…
+									</button>
+									{moveMenuOpen && (
+										<div role="menu" data-testid="chain-move-menu"
+											className="absolute bottom-full left-1/2 mb-2 max-h-72 w-64 -translate-x-1/2 overflow-y-auto rounded-lg border bg-card py-1 shadow-lg">
+											<button type="button" role="menuitem" data-testid="chain-move-root"
+												onClick={() => { setMoveMenuOpen(false); onMoveTo(null); }}
+												className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-xs hover:bg-accent">
+												Top level (no folder)
+											</button>
+											{folderMoveTargets(fullDirectory.organization).map((target) => (
+												<button key={target.id} type="button" role="menuitem" data-testid={`chain-move-target-${target.id}`}
+													onClick={() => { setMoveMenuOpen(false); onMoveTo(target.id); }}
+													style={{ paddingLeft: 12 + target.depth * 14 }}
+													className="flex w-full items-center gap-1.5 py-1.5 pr-3 text-left text-xs hover:bg-accent">
+													<FolderIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+													<span className="truncate">{target.name}</span>
+												</button>
+											))}
+											{fullDirectory.organization.folders.length === 0 && (
+												<p className="px-3 py-1.5 text-xs text-muted-foreground">No folders yet. Create one with the folder button at the top.</p>
+											)}
+										</div>
+									)}
+								</div>
+							)}
 							{/* The danger fence (owner ruling): a divider quarantines
 								    the destructive action at the bar's right end — the
 								    safe actions and the kill switch never blend. The
@@ -865,6 +920,13 @@ export function ChainTableOverlay({
 						sources: directory?.sources.filter((s) => selectedSources.has(s.id)) ?? [],
 						folders: directory?.organization.folders.filter((f) => fullySelectedFolders.has(f.id)) ?? [],
 					})}
+					onMoveTo={directory ? (parentId) => {
+						const actions = planBulkMove(directory.organization, { sources: selectedSources, folders: fullySelectedFolders }, parentId);
+						void (async () => {
+							for (const action of actions) await changeOrganization(action).catch(() => {});
+							setEntrySelection({ sources: new Set(), folders: new Set() });
+						})();
+					} : undefined}
 					onClose={onClose}
 					selectMode={selectMode}
 					onSelect={onClose}

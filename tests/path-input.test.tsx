@@ -711,3 +711,22 @@ test("Backspace after a citation chip deletes the whole link", async () => {
 	await f.event("keydown", { key: "Backspace" });
 	assert.equal(f.value, "a ");
 });
+
+// LOCAL PATCH (heic-attachments): a HEIC photo is attached as its JPEG copy.
+test("an attached HEIC photo is swapped for its JPEG copy; other files are untouched", async () => {
+	const realFetch = globalThis.fetch;
+	const asked: string[] = [];
+	globalThis.fetch = (async (_url: string, init: { body: string }) => {
+		const { path } = JSON.parse(init.body) as { path: string };
+		asked.push(path);
+		return new Response(JSON.stringify({ path: "/data/pasted/2026-12-05/board.jpg" }), { status: 200 });
+	}) as typeof fetch;
+	try {
+		const f = await fixture("");
+		f.select(0);
+		await f.event(INSERT_FILE_PATHS_EVENT, { detail: ["/notes.pdf", "/Photos/board.HEIC"] });
+		await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+		assert.deepEqual(asked, ["/Photos/board.HEIC"]);
+		assert.equal(f.value, "`/notes.pdf` `/data/pasted/2026-12-05/board.jpg`");
+	} finally { globalThis.fetch = realFetch; }
+});

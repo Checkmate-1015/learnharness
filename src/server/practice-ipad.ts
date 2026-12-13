@@ -24,6 +24,8 @@ export function openPaperOnIpad(folderId: string, paper: Paper, course: string, 
 		version: 1, folderId, paperId: paper.id, title: paper.title, course, durationMinutes: paper.durationMinutes,
 		instructions: paper.instructions ?? null, openedAt: new Date().toISOString(), images,
 		questions: paper.questions.map((q) => ({ n: q.n, text: q.text, marks: q.marks })),
+		// LOCAL PATCH (mc-pages): MC questions printed several to a page.
+		...(images && paper.sheets?.length ? { sheets: paper.sheets } : {}),
 	};
 	const tmp = `${file}.${randomUUID()}.tmp`;
 	fs.writeFileSync(tmp, JSON.stringify(body, null, 2));
@@ -38,7 +40,9 @@ export function ipadOffer(): { folderId: string; paperId: string; submittedAt: s
 }
 
 export interface IpadStroke { page: string; t0: number; t1: number; x0: number; x1: number; y0: number; y1: number; erased: boolean }
-export interface IpadPage { file: string; pageId: string; width: number; height: number; scale: number }
+/** `sheet`: the MC page (LOCAL PATCH mc-pages) printed under this page's ink;
+ *  such a page is handed in once, under the first question on it. */
+export interface IpadPage { file: string; pageId: string; width: number; height: number; scale: number; sheet?: string }
 export interface IpadQuestion { n: number; seconds: number; firstStrokeAt: number | null; lastStrokeAt: number | null; pages: IpadPage[]; strokes: IpadStroke[] }
 export interface IpadTimeline { version: 1; key: string; startedAt: number | null; submittedAt: number; events: { t: number; type: string; n: number | null }[]; questions: IpadQuestion[] }
 
@@ -50,9 +54,12 @@ export function readIpadHandIn(folderId: string, paperId: string): { dir: string
 	} catch { return null; }
 }
 
-/** Every answer page in hand-in order (questions ascending, then pages). */
-export function ipadPages(handIn: { dir: string; timeline: IpadTimeline }): { n: number; index: number; file: string; page: IpadPage; question: IpadQuestion }[] {
-	return handIn.timeline.questions.flatMap((q) => q.pages.map((page, i) => ({ n: q.n, index: i + 1, file: path.join(handIn.dir, path.basename(page.file)), page, question: q })));
+/** Every answer page in hand-in order (questions ascending, then pages).
+ *  `strokes`: every question's strokes on that page (an MC page holds
+ *  several questions' writing). */
+export function ipadPages(handIn: { dir: string; timeline: IpadTimeline }): { n: number; index: number; file: string; page: IpadPage; question: IpadQuestion; strokes: IpadStroke[] }[] {
+	const all = handIn.timeline.questions.flatMap((q) => q.strokes);
+	return handIn.timeline.questions.flatMap((q) => q.pages.map((page, i) => ({ n: q.n, index: i + 1, file: path.join(handIn.dir, path.basename(page.file)), page, question: q, strokes: all.filter((s) => s.page === page.pageId) })));
 }
 
 const clock = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
@@ -60,11 +67,11 @@ const clock = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); re
 /** SVG overlay for an answer page (in a W×H frame): paper-clock time stamps in
  *  the right margin where the learner (re)started writing, and dashed boxes
  *  where ink was later erased. */
-export function timeOverlay(entry: { page: IpadPage; question: IpadQuestion }, startedAt: number | null, W: number, H: number): string {
+export function timeOverlay(entry: { page: IpadPage; question: IpadQuestion; strokes?: IpadStroke[] }, startedAt: number | null, W: number, H: number): string {
 	const { page, question } = entry;
 	const zero = startedAt ?? question.firstStrokeAt ?? 0;
 	const fx = (x: number) => (x * page.scale / page.width) * W, fy = (y: number) => (y * page.scale / page.height) * H;
-	const strokes = question.strokes.filter((s) => s.page === page.pageId).sort((a, b) => a.t0 - b.t0);
+	const strokes = (entry.strokes ?? question.strokes).filter((s) => s.page === page.pageId).sort((a, b) => a.t0 - b.t0);
 	const out: string[] = [];
 	for (const s of strokes.filter((x) => x.erased).slice(0, 300))
 		out.push(`<rect x="${fx(s.x0).toFixed(1)}" y="${fy(s.y0).toFixed(1)}" width="${(fx(s.x1) - fx(s.x0)).toFixed(1)}" height="${(fy(s.y1) - fy(s.y0)).toFixed(1)}" fill="none" stroke="#dc2626" stroke-opacity="0.55" stroke-dasharray="4 3" stroke-width="1"/>`);
@@ -113,9 +120,11 @@ export function processSummary(paper: Paper, timeline: IpadTimeline): string {
 		for (let i = 1; i < strokes.length; i++) {
 			const a = strokes[i - 1]!.t1, b = strokes[i]!.t0;
 			if (b - a < 60_000 || away.some(([x, y]) => x >= a && y <= b)) continue;
-			const page = q.pages.findIndex((p) => p.pageId === strokes[i]!.page) + 1;
-			const pct = page ? Math.round((strokes[i]!.y0 * q.pages[page - 1]!.scale / q.pages[page - 1]!.height) * 100) : null;
-			pauses.push(`${clock(b - a)} before writing at ${clock(b - zero)}${page ? ` (page ${page}, ~${pct}% down)` : ""}`);
+			// An MC question's writing sits on the page handed in under the first question on it.
+			const owner = timeline.questions.find((x) => x.pages.some((p) => p.pageId === strokes[i]!.page)) ?? q;
+			const page = owner.pages.findIndex((p) => p.pageId === strokes[i]!.page) + 1;
+			const pct = page ? Math.round((strokes[i]!.y0 * owner.pages[page - 1]!.scale / owner.pages[page - 1]!.height) * 100) : null;
+			pauses.push(`${clock(b - a)} before writing at ${clock(b - zero)}${page ? ` (${owner === q ? "" : `Q${owner.n}'s `}page ${page}, ~${pct}% down)` : ""}`);
 		}
 		const erased = strokes.filter((s) => s.erased).length;
 		const ratio = q.seconds / Math.max(1, expected);

@@ -79,6 +79,54 @@ export function canMoveFolder(state: SourceOrganization, id: string, parentId: s
 }
 
 /** Reject unsupported/corrupt data rather than overwrite organization on a write. */
+/** Folders as a flat, depth-annotated list (A–Z within each level) for a
+ * "Move to…" menu. */
+export function folderMoveTargets(state: SourceOrganization): { id: string; name: string; depth: number }[] {
+	const out: { id: string; name: string; depth: number }[] = [];
+	const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+	const walk = (parentId: string | null, depth: number, seen: Set<string>) => {
+		const children = state.folders.filter((f) => f.parentId === parentId && !seen.has(f.id))
+			.sort((a, b) => collator.compare(a.name, b.name) || a.id.localeCompare(b.id));
+		for (const folder of children) {
+			seen.add(folder.id);
+			out.push({ id: folder.id, name: folder.name, depth });
+			walk(folder.id, depth + 1, seen);
+		}
+	};
+	walk(null, 0, new Set());
+	return out;
+}
+
+/** The "move" actions that put a multi-selection into `parentId`. A selected
+ * folder carries its contents, so entries inside another selected folder are
+ * left to travel with it. Entries already there, and folder moves that would
+ * create a cycle, are skipped. */
+export function planBulkMove(state: SourceOrganization, selection: { sources: Iterable<string>; folders: Iterable<string> }, parentId: string | null): Extract<OrganizationAction, { action: "move" }>[] {
+	const folders = new Set(selection.folders);
+	const insideSelectedFolder = (start: string | null) => {
+		const seen = new Set<string>();
+		for (let next = start; next !== null && !seen.has(next);) {
+			if (folders.has(next)) return true;
+			seen.add(next);
+			next = state.folders.find((f) => f.id === next)?.parentId ?? null;
+		}
+		return false;
+	};
+	const actions: Extract<OrganizationAction, { action: "move" }>[] = [];
+	for (const id of folders) {
+		const folder = state.folders.find((f) => f.id === id);
+		if (!folder || folder.parentId === parentId || insideSelectedFolder(folder.parentId)) continue;
+		if (!canMoveFolder(state, id, parentId)) continue;
+		actions.push({ action: "move", kind: "folder", id, parentId });
+	}
+	for (const id of new Set(selection.sources)) {
+		const current = placementOf(state, id)?.folderId ?? null;
+		if (current === parentId || insideSelectedFolder(current)) continue;
+		actions.push({ action: "move", kind: "source", id, parentId });
+	}
+	return actions;
+}
+
 export function parseSourceOrganization(raw: unknown): SourceOrganization {
 	const fail = (): never => { throw new Error("Could not read source organization. Its data is invalid or newer than this app."); };
 	if (!raw || typeof raw !== "object") return fail();
