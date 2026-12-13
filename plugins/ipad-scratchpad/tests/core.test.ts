@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { currentQuestion } from "../src/question.ts";
 import { connectionAllowed, isTailscaleAddress, localAddresses } from "../src/network.ts";
 import { hostAllowed, parsePages, pngSize } from "../src/backend.ts";
+import { detectImage } from "../src/image.ts";
 import { withPages } from "../src/main.ts";
 import { markdownToHtml } from "../pad/markdown.ts";
 import { scribbleTargets, scribbleTurns } from "../pad/scribble.ts";
@@ -74,12 +75,41 @@ describe("page uploads", () => {
 		b.writeUInt32BE(13, 8); b.write("IHDR", 12, "ascii"); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20);
 		return b.toString("base64");
 	};
+	const jpeg = (w: number, h: number, opts: { sof?: number; exif?: boolean; padding?: boolean } = {}) => {
+		const parts: Buffer[] = [Buffer.from([0xff, 0xd8])];
+		if (opts.exif) {
+			const payload = Buffer.from("Exif\0\0MM\0*\0\0\0\x08", "binary");
+			const seg = Buffer.alloc(4 + payload.length);
+			seg[0] = 0xff; seg[1] = 0xe1; seg.writeUInt16BE(payload.length + 2, 2); payload.copy(seg, 4);
+			parts.push(seg);
+		}
+		if (opts.padding) parts.push(Buffer.from([0xff, 0xff]));
+		const sof = Buffer.alloc(11);
+		sof[0] = 0xff; sof[1] = opts.sof ?? 0xc0; sof.writeUInt16BE(9, 2);
+		sof[4] = 8; sof.writeUInt16BE(h, 5); sof.writeUInt16BE(w, 7); sof[9] = 3; sof[10] = 1;
+		parts.push(sof, Buffer.from([0xff, 0xd9]));
+		return Buffer.concat(parts).toString("base64");
+	};
 	it("reads real PNG dimensions and refuses non-PNGs and oversize pages", () => {
 		assert.deepEqual(pngSize(header(1600, 900)), { width: 1600, height: 900 });
+		assert.equal(pngSize(jpeg(1600, 1200)), null);
 		assert.equal(pngSize(Buffer.from("GIF89a....................").toString("base64")), null);
 		assert.equal(parsePages({ pages: [{ data: header(1600, 900) }] }).length, 1);
 		assert.throws(() => parsePages({ pages: [{ data: header(2400, 900) }] }), /larger than/);
 		assert.throws(() => parsePages({ pages: [] }), /No pages/);
+	});
+	it("detects PNG and JPEG (baseline, EXIF-prefixed, progressive) and rejects corrupt inputs", () => {
+		assert.deepEqual(detectImage(header(1200, 900)), { mimeType: "image/png", width: 1200, height: 900 });
+		assert.deepEqual(detectImage(jpeg(1600, 1200, { exif: true, padding: true })), { mimeType: "image/jpeg", width: 1600, height: 1200 });
+		assert.deepEqual(detectImage(jpeg(800, 600, { sof: 0xc2 })), { mimeType: "image/jpeg", width: 800, height: 600 });
+		assert.equal(detectImage(""), null);
+		assert.equal(detectImage("not valid base64!!!"), null);
+		assert.equal(detectImage(jpeg(800, 600).slice(0, -1)), null, "non-canonical base64");
+		assert.equal(detectImage(Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x20, 0x01, 0x02]).toString("base64")), null, "truncated segment");
+		assert.equal(detectImage(Buffer.from([0xff, 0xd8, 0xff, 0xda, 0x00, 0x08, 0x01, 0x02]).toString("base64")), null, "SOS before SOF");
+		assert.equal(detectImage(Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString("base64")), null, "EOI before SOF");
+		assert.equal(detectImage(jpeg(0, 600)), null, "zero width");
+		assert.equal(detectImage(Buffer.from("GIF89a....................").toString("base64")), null);
 	});
 });
 

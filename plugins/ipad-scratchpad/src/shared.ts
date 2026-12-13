@@ -24,10 +24,12 @@ export interface PadQuestion {
 	gated: boolean;
 }
 
+export type ImageMimeType = "image/png" | "image/jpeg";
+
 export interface PadPage {
 	id: string;
-	mimeType: "image/png";
-	/** Base64 PNG bytes. */
+	mimeType: ImageMimeType;
+	/** Base64 PNG or JPEG bytes. */
 	data: string;
 	width: number;
 	height: number;
