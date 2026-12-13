@@ -342,10 +342,10 @@ export async function compileTex(source: string, files: Record<string, Buffer> =
 	try {
 		fs.writeFileSync(path.join(dir, "paper.tex"), source);
 		for (const [name, bytes] of Object.entries(files)) fs.writeFileSync(path.join(dir, path.basename(name)), bytes);
-		const bin = path.dirname(fs.realpathSync(pdflatex));
+		const bin = path.dirname(fs.realpathSync(/* turbopackIgnore: true */ pdflatex));
 		const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH ?? "/usr/bin:/bin"}`, openin_any: "p", openout_any: "p", shell_escape: "f" };
 		const run = () => new Promise<void>((resolve, reject) => {
-			execFile(pdflatex, ["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", "paper.tex"], { cwd: dir, env, timeout: 90_000, maxBuffer: 8 * 1024 * 1024 }, (error) => error ? reject(error) : resolve());
+			execFile(/* turbopackIgnore: true */ pdflatex, ["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", "paper.tex"], { cwd: dir, env, timeout: 90_000, maxBuffer: 8 * 1024 * 1024 }, (error) => error ? reject(error) : resolve());
 		});
 		try { await run(); }
 		catch {

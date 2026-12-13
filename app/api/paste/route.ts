@@ -23,8 +23,8 @@ export async function POST(request: Request) {
 	const dir = path.join(/* turbopackIgnore: true */ PATHS.data, "pasted", day);
 	fs.mkdirSync(dir, { recursive: true });
 	const name = pastedName(request.headers.get("x-file-name"), request.headers.get("content-type"), now);
-	let file = path.join(dir, name);
-	for (let i = 2; fs.existsSync(file); i++) file = path.join(dir, `${path.parse(name).name} ${i}${path.extname(name)}`);
-	fs.writeFileSync(file, bytes, { flag: "wx" });
+	let file = path.join(/* turbopackIgnore: true */ dir, name);
+	for (let i = 2; fs.existsSync(/* turbopackIgnore: true */ file); i++) file = path.join(/* turbopackIgnore: true */ dir, `${path.parse(name).name} ${i}${path.extname(name)}`);
+	fs.writeFileSync(/* turbopackIgnore: true */ file, bytes, { flag: "wx" });
 	return Response.json({ path: file });
 }
