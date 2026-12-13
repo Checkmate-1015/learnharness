@@ -4,7 +4,7 @@ import {
 	strokesHit, type InkColor, type InkPoint, type InkStroke, type Palette, type PenKind,
 } from "./ink.ts";
 import { markdownToHtml } from "./markdown.ts";
-import { getPhotosByIds, processPhotoFile, prunePhotos, putPhoto, rotatePhoto, type PhotoItem } from "./photo.ts";
+import { canSubmitPad, getPhotosByIds, hasPaperQuestionContent, processPhotoFile, prunePhotos, putPhoto, rotatePhoto, type PhotoItem } from "./photo.ts";
 import { scribbleTargets } from "./scribble.ts";
 import {
 	IDENTITY, OPPOSITE, closeLoop, isIdentity, lassoSelect, mapBox, moveTransform, outlineHandles, resizeTransform, strokesBox,
@@ -483,7 +483,7 @@ async function handleRotatePhoto(id: string): Promise<void> {
 	const index = photos.findIndex((p) => p.id === id);
 	if (index < 0) return;
 	const current = photos[index]!;
-	photoBusy = true; renderTools(); renderPhotos();
+	photoBusy = true; renderTools(); renderAttachState(); renderPhotos();
 	try {
 		const rotated = await rotatePhoto(current, uid);
 		await putPhoto(rotated);
@@ -495,7 +495,7 @@ async function handleRotatePhoto(id: string): Promise<void> {
 	} catch (error) {
 		toast(error instanceof Error ? error.message : "Could not rotate that photo.", true);
 	} finally {
-		photoBusy = false; renderTools(); renderPhotos();
+		photoBusy = false; renderTools(); renderAttachState(); renderPhotos();
 	}
 }
 
@@ -517,7 +517,7 @@ async function handleSelectedFiles(fileList: FileList | null): Promise<void> {
 	const chosen = files.slice(0, remaining);
 	const skipped = files.length - chosen.length;
 	const targetInPaper = inPaper, targetPaperKey = paperRun?.paper.key ?? null, targetQ = inPaper && paperRun ? paperRun.current : -1;
-	photoBusy = true; renderTools();
+	photoBusy = true; renderTools(); renderAttachState();
 	toast(chosen.length === 1 ? "Adding photo…" : `Adding ${chosen.length} photos…`);
 	try {
 		const added: PhotoItem[] = [];
@@ -553,7 +553,7 @@ async function handleSelectedFiles(fileList: FileList | null): Promise<void> {
 		if (failed) parts.push(`${failed} could not be read.`);
 		toast(parts.join(" "), failed > 0);
 	} finally {
-		photoBusy = false; renderTools(); renderPhotos();
+		photoBusy = false; renderTools(); renderAttachState(); renderPhotos();
 	}
 }
 cameraInput.addEventListener("change", () => {
@@ -1017,7 +1017,11 @@ const freshRun = (paper: PadPaper): PaperRun => ({
 const runHasContent = (run: PaperRun) => run.qs.some((q, i) => {
 	const livePages = inPaper && i === run.current ? pages : q.pages;
 	const livePhotos = inPaper && i === run.current ? photos : q.photos;
-	return livePages.some((p) => p.strokes.length) || livePhotos.length > 0;
+	return hasPaperQuestionContent({
+		hasInk: livePages.some((p) => p.strokes.length > 0),
+		photoCount: livePhotos.length,
+		pendingPhotoCount: pendingPaperPhotoIds.get(q.n)?.length ?? 0,
+	});
 });
 function afterPaperSwitch(): void {
 	closeLightbox();
@@ -1203,9 +1207,9 @@ async function exportAnswerPage(page: Page): Promise<{ data: string; width: numb
 	return { data: canvas.toDataURL("image/png").split(",")[1]!, width: canvas.width, height: canvas.height, scale, pageId: page.id };
 }
 async function handInPaper(): Promise<void> {
-	if (busy || !inPaper || !paperRun) return;
+	if (busy || photoBusy || !inPaper || !paperRun) return;
 	await hydrationPromise;
-	if (busy || !inPaper || !paperRun) return;
+	if (busy || photoBusy || !inPaper || !paperRun) return;
 	const run = paperRun, open = openQ()!;
 	stashOpen(open);
 	if (!runHasContent(run)) { toast("Write or add a photo first.", true); return; }
@@ -1263,8 +1267,9 @@ function renderAttachState(): void {
 	const unsentChanges = attached > 0 && !!lastAttach && lastAttach.attachId === server?.attached.attachId && lastAttach.signature !== signature();
 	statusText.textContent = !server ? "Connecting…" : !online ? "Mac offline"
 		: attached ? `${attached} page${attached === 1 ? "" : "s"} attached${unsentChanges ? " · edited since" : ""}` : (server.laptop.title ?? "Connected");
-	attachBtn.disabled = submitBtn.disabled = busy || !online;
-	attachBtn.hidden = submitBtn.hidden = inPaper; handInBtn.hidden = !inPaper || !paperRun?.startedAt; handInBtn.disabled = busy || !online;
+	const disabled = !canSubmitPad({ busy, photoBusy, online });
+	attachBtn.disabled = submitBtn.disabled = disabled;
+	attachBtn.hidden = submitBtn.hidden = inPaper; handInBtn.hidden = !inPaper || !paperRun?.startedAt; handInBtn.disabled = disabled;
 	attachBtn.textContent = attached ? "Re-attach" : "Attach";
 }
 function apply(state: PadState): void {
@@ -1295,9 +1300,9 @@ async function exportPages(): Promise<{ data: string; width: number; height: num
 }
 
 async function send(submit: boolean): Promise<void> {
-	if (busy) return;
+	if (busy || photoBusy) return;
 	await hydrationPromise;
-	if (busy || inPaper) return;
+	if (busy || photoBusy || inPaper) return;
 	if (!hasContent()) { toast("Write or add a photo first.", true); return; }
 	const totalItems = photos.length + pages.filter((p) => p.strokes.length > 0).length;
 	if (totalItems > MAX_PAGES) { toast(`At most ${MAX_PAGES} pages and photos per attach.`, true); return; }
@@ -1322,16 +1327,19 @@ function onEvent(event: PadEvent): void {
 	else if (event.type === "submit-result" && event.requestId === pendingSubmit) {
 		pendingSubmit = null;
 		toast(event.ok ? "Submitted on your Mac…" : event.message, !event.ok);
-	} else if (event.type === "accepted" && lastAttach?.attachId === event.attachId) {
-		// The teacher has these pages. Start fresh, unless you kept editing after attaching.
-		if (lastAttach.signature === signature()) {
-			clearSelection();
-			closeLightbox();
-			undoStack = []; redoStack = []; pages = [blankPage()]; photos = []; lastAttach = undefined; afterEdit(true);
-			void prunePhotos(referencedPhotoIds());
-			scroller.scrollTo({ top: 0 });
-			toast("The teacher has your pages. New page ready.");
-		} else { lastAttach = undefined; save(true); toast("Sent. You edited after attaching; attach again to send the rest."); }
+	} else if (event.type === "accepted") {
+		void hydrationPromise.then(() => {
+			if (lastAttach?.attachId !== event.attachId) return;
+			// The teacher has these pages. Start fresh, unless you kept editing after attaching.
+			if (lastAttach.signature === signature()) {
+				clearSelection();
+				closeLightbox();
+				undoStack = []; redoStack = []; pages = [blankPage()]; photos = []; lastAttach = undefined; afterEdit(true);
+				void prunePhotos(referencedPhotoIds());
+				scroller.scrollTo({ top: 0 });
+				toast("The teacher has your pages. New page ready.");
+			} else { lastAttach = undefined; save(true); toast("Sent. You edited after attaching; attach again to send the rest."); }
+		});
 	}
 }
 function connect(): void {

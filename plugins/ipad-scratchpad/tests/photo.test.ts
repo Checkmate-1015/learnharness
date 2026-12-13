@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { encodeUnderLimit, fitDimensions, getPhotosByIds, prunePhotos, putPhoto, type PhotoItem } from "../pad/photo.ts";
+import {
+	canSubmitPad,
+	encodeUnderLimit,
+	fitDimensions,
+	getPhotosByIds,
+	hasPaperQuestionContent,
+	prunePhotos,
+	putPhoto,
+	resetPhotoDbForTests,
+	type PhotoItem,
+} from "../pad/photo.ts";
 
 describe("photo sizing and JPEG encoding cap", () => {
 	it("scales oversized images proportionally and never upscales smaller ones", () => {
@@ -52,5 +62,86 @@ describe("photo IndexedDB fallback", () => {
 		const map = await getPhotosByIds(["p1"]);
 		assert.equal(map.size, 0);
 		await prunePhotos(new Set(["p1"]));
+	});
+
+	it("reopens IndexedDB after Safari closes an idle connection (db.onclose)", async () => {
+		let opens = 0;
+		const records = new Map<string, PhotoItem>();
+		let currentDb: { onclose: (() => void) | null; closed: boolean } | null = null;
+		const fakeIndexedDB = {
+			open() {
+				opens++;
+				const req: Record<string, unknown> = {};
+				const db = {
+					closed: false,
+					onclose: null as (() => void) | null,
+					objectStoreNames: { contains: () => true },
+					createObjectStore() {},
+					transaction() {
+						if (db.closed) throw new Error("InvalidStateError: connection closing");
+						const tx: Record<string, unknown> = {
+							objectStore() {
+								return {
+									put(val: PhotoItem) {
+										records.set(val.id, val);
+										queueMicrotask(() => (tx.oncomplete as (() => void) | undefined)?.());
+									},
+									get(id: string) {
+										const getReq: Record<string, unknown> = { result: records.get(id) };
+										queueMicrotask(() => {
+											(getReq.onsuccess as (() => void) | undefined)?.();
+											(tx.oncomplete as (() => void) | undefined)?.();
+										});
+										return getReq;
+									},
+								};
+							},
+						};
+						return tx;
+					},
+				};
+				currentDb = db;
+				queueMicrotask(() => {
+					req.result = db;
+					(req.onsuccess as (() => void) | undefined)?.();
+				});
+				return req;
+			},
+		};
+		const prev = globalThis.indexedDB;
+		resetPhotoDbForTests();
+		Object.defineProperty(globalThis, "indexedDB", { value: fakeIndexedDB, configurable: true, writable: true });
+		try {
+			const p1: PhotoItem = { id: "p1", mimeType: "image/jpeg", data: "AAAA", width: 100, height: 100, addedAt: 1 };
+			await putPhoto(p1);
+			assert.equal(opens, 1);
+			// Simulate iPadOS Safari closing the idle connection while Camera is open.
+			currentDb!.closed = true;
+			currentDb!.onclose?.();
+			const p2: PhotoItem = { id: "p2", mimeType: "image/jpeg", data: "BBBB", width: 200, height: 150, addedAt: 2 };
+			await putPhoto(p2);
+			assert.equal(opens, 2, "expected openDb to reopen after db.onclose");
+			const loaded = await getPhotosByIds(["p1", "p2"]);
+			assert.equal(loaded.size, 2);
+		} finally {
+			resetPhotoDbForTests();
+			Object.defineProperty(globalThis, "indexedDB", { value: prev, configurable: true, writable: true });
+		}
+	});
+});
+
+describe("photo submission and pre-hydration guards", () => {
+	it("blocks submit while a photo add/rotate is in flight", () => {
+		assert.equal(canSubmitPad({ busy: false, photoBusy: false, online: true }), true);
+		assert.equal(canSubmitPad({ busy: false, photoBusy: true, online: true }), false);
+		assert.equal(canSubmitPad({ busy: true, photoBusy: false, online: true }), false);
+		assert.equal(canSubmitPad({ busy: false, photoBusy: false, online: false }), false);
+	});
+
+	it("treats unhydrated pending photo IDs as existing Exam Paper content", () => {
+		assert.equal(hasPaperQuestionContent({ hasInk: false, photoCount: 0, pendingPhotoCount: 0 }), false);
+		assert.equal(hasPaperQuestionContent({ hasInk: false, photoCount: 0, pendingPhotoCount: 2 }), true);
+		assert.equal(hasPaperQuestionContent({ hasInk: false, photoCount: 1, pendingPhotoCount: 0 }), true);
+		assert.equal(hasPaperQuestionContent({ hasInk: true, photoCount: 0, pendingPhotoCount: 0 }), true);
 	});
 });

@@ -136,10 +136,23 @@ export async function rotatePhoto(photo: PhotoItem, makeId: () => string): Promi
 	return { id: makeId(), mimeType: "image/jpeg", ...encoded, addedAt: photo.addedAt };
 }
 
+/** True when Attach / Submit / Hand in can run (not mid-upload, not encoding a photo, Mac online). */
+export function canSubmitPad(state: { busy: boolean; photoBusy: boolean; online: boolean }): boolean {
+	return !state.busy && !state.photoBusy && state.online;
+}
+
+/** True when an Exam Paper question has ink, hydrated photos, or still-hydrating photo IDs. */
+export function hasPaperQuestionContent(state: { hasInk: boolean; photoCount: number; pendingPhotoCount: number }): boolean {
+	return state.hasInk || state.photoCount > 0 || state.pendingPhotoCount > 0;
+}
+
 // ── IndexedDB persistence (survives iPadOS Safari tab reloads) ────────────────
 const DB_NAME = "lhpad.photos.v1";
 const STORE_NAME = "photos";
 let dbPromise: Promise<IDBDatabase | null> | null = null;
+
+/** Reset cached IndexedDB handle (used in unit tests). */
+export function resetPhotoDbForTests(): void { dbPromise = null; }
 
 function openDb(): Promise<IDBDatabase | null> {
 	if (typeof indexedDB === "undefined") return Promise.resolve(null);
@@ -151,7 +164,13 @@ function openDb(): Promise<IDBDatabase | null> {
 				const db = req.result;
 				if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: "id" });
 			};
-			req.onsuccess = () => resolve(req.result);
+			req.onsuccess = () => {
+				const db = req.result;
+				db.onclose = () => { dbPromise = null; };
+				db.onversionchange = () => { db.close(); dbPromise = null; };
+				resolve(db);
+			};
+			req.onblocked = () => { dbPromise = null; resolve(null); };
 			req.onerror = () => { dbPromise = null; resolve(null); };
 		} catch {
 			dbPromise = null;
